@@ -15,20 +15,22 @@ The new core includes the desktop, CLI, workers, media tools and documentation. 
 | Core with all four CPU engines | 1.53 GiB |
 | Core with all four NVIDIA engines | 5.49 GiB |
 
-The core is 5.6% smaller than the old Lightweight folder and 93.8% smaller than Full. FFmpeg and ffprobe account for about 201 MiB and Deno for 93 MiB. Full previously included the speech, translation, alignment and GPU libraries up front. Installing only the CPU speech engine now needs an 85.8 MiB download.
+The local Windows installer is **124.2 MiB**. The core is 5.6% smaller than the old Lightweight folder and 93.8% smaller than Full. FFmpeg and ffprobe account for about 201 MiB and Deno for 93 MiB. Full previously included the speech, translation, alignment and GPU libraries up front. Installing only the CPU speech engine now needs an 85.8 MiB download.
 
 The combined figures add each active package’s unpacked files once to the core. Shared NVIDIA libraries use hard links on NTFS. Allow extra room for receipts, caches, temporary archives, copies on volumes without hard links and the [models you choose](docs/captions.md#local-engines).
 
 ## Packaged memory
 
-Three runs of [the portable benchmark](tools/benchmark_portable.py) used fresh, isolated profiles on one Windows laptop. Each row shows the median working set in MiB. The desktop was sampled four seconds after launch in Qt offscreen mode. Neither desktop scenario imported the ML libraries.
+Five runs of [the portable benchmark](tools/benchmark_portable.py) used fresh, isolated profiles on one Windows laptop. Each row shows the median working set in MiB. The desktop was sampled four seconds after launch in Qt offscreen mode. Neither desktop scenario imported the ML libraries.
 
 | Scenario | Median | Range |
 | --- | ---: | ---: |
-| Desktop with an empty queue | 90.3 MiB | 89.5–90.7 MiB |
-| Desktop with 500 paused jobs | 96.3 MiB | 95.9–99.7 MiB |
-| CLI downloading and converting a local MP4 to MP3, peak | 184.6 MiB | 183.9–184.7 MiB |
-| CLI transcribing a recording with Whisper Base on CPU, peak | 301.1 MiB | 297.5–343.7 MiB |
+| Desktop with an empty queue | 90.1 MiB | 88.3–94.0 MiB |
+| Desktop with 500 paused jobs | 97.0 MiB | 96.7–97.6 MiB |
+| CLI downloading and converting a local MP4 to MP3, peak | 184.4 MiB | 183.5–184.6 MiB |
+| CLI transcribing a recording with Whisper Base on CPU, peak | 344.9 MiB | 318.1–352.2 MiB |
+
+An earlier three-run build check measured 89.5–90.7 MiB idle, 95.9–99.7 MiB with 500 jobs, 183.9–184.7 MiB for MP3 and 297.5–343.7 MiB for CPU transcription. The table uses only the five runs of the final executables.
 
 The CLI runs sample the process and its children together about every 50 ms. They exclude the desktop. Summed working sets can count shared pages more than once and short peaks may fall between samples. GPU memory is separate. Larger models, concurrency and different media can change the results.
 

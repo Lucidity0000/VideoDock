@@ -26,6 +26,8 @@ Setup requires internet access. It creates a project-local `.venv` and puts veri
 
 ## One app, optional engines
 
+The Windows core takes **396.6 MiB** on disk. The desktop used **90.1 MiB of RAM** at idle in [local tests](RELEASE_VALIDATION.md#packaged-memory).
+
 The core handles video and audio, creator captions, subtitle imports and exports, saved lists, the library, queue, CLI and optional Drive uploads. It includes no AI models. The [Windows build](docs/development.md#windows-builds) is self-contained, including its Python runtime.
 
 1. For local transcription or translation, open **Models** and choose **Set up…** on a model. Start with **Whisper Base** on CPU for speech.
