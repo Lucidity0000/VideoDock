@@ -24,6 +24,7 @@ def main():
     parser.add_argument("--output", type=Path, help="Fresh isolated output directory")
     parser.add_argument("--auto-download", action="store_true", help="Run download → captions → translation with one start")
     parser.add_argument("--pause-download", action="store_true", help="Pause downloads after starting its active job")
+    parser.add_argument("--engine-data", type=Path, help="Isolated test profile with speech installed")
     args = parser.parse_args()
     args.packaged = args.packaged or args.app_dir is not None
     if args.pause_download and not args.auto_download:
@@ -39,6 +40,8 @@ def main():
         output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=args.output is None)
     os.environ.update(QT_QPA_PLATFORM="offscreen", VIDEODOCK_DATA_DIR=str(output / "data"), HF_HUB_OFFLINE="1")
+    if args.engine_data:
+        os.environ.update(VIDEODOCK_DATA_DIR=str(args.engine_data.resolve()), VIDEODOCK_COMPONENT_MODE="managed")
     from PySide6.QtWidgets import QApplication
 
     from videodock import controller
@@ -51,7 +54,8 @@ def main():
         folder = args.app_dir.resolve() if args.app_dir else ROOT / "dist" / f"VideoDock-{__version__}"
         resources = folder / "_internal"
         os.environ["VIDEODOCK_RESOURCE_DIR"] = str(resources)
-        controller.worker_command = lambda: [str(resources / "vendor/VideoDockWorker.exe")]
+        from videodock.dependencies import packaged_worker_command
+        controller.worker_command = lambda: packaged_worker_command(resources)
     else:
         resources = ROOT
     fixtures = ROOT / ".test-artifacts/local-captions"

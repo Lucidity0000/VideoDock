@@ -2,7 +2,7 @@
 
 ## Source repository
 
-[VideoDock](https://github.com/Lucidity0000/VideoDock) distributes the 0.7.0 source, documentation, tests, packaging scripts, original artwork, locale catalogs and dependency declarations. [Build instructions](docs/development.md) cover local Windows folders and the separate installer workflow. The source repository does not include compiled apps, an installer or model weights.
+[VideoDock](https://github.com/Lucidity0000/VideoDock) distributes the 0.8.0 source, documentation, tests, packaging scripts, original artwork, locale catalogs and dependency declarations. [Build instructions](docs/development.md) cover local Windows folders and the separate installer workflow. The source repository does not include compiled apps, an installer or model weights.
 
 Keep [LICENSE](LICENSE), [CREDITS.md](CREDITS.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [CITATION.cff](CITATION.cff) with the project. The project license covers original VideoDock material. Upstream dependencies and model packages retain their own terms.
 
@@ -10,7 +10,7 @@ Use the [source snapshot tool](docs/development.md#prepare-a-source-snapshot) an
 
 ## Windows binaries
 
-Lightweight includes the media tools. Full also includes the local speech, translation and alignment runtimes. Both profiles are unsigned local builds. Their [functional checks](RELEASE_VALIDATION.md) cover the application and workers. The binary redistribution checklist below remains open for each profile.
+The Windows core includes the desktop, CLI, isolated CPython worker, OpenCC and media tools. Optional AI dependencies are downloaded from the upstream locations in the [component catalog](videodock/component_catalog.json). Model weights have a [separate catalog](videodock/model_catalog.json). The local installer and portable folder are unsigned. Their [functional checks](RELEASE_VALIDATION.md) cover the application and workers. Review the checklist below for any binaries you distribute, including offline packages.
 
 **Do not publish the existing bundled installer/portable folder until the following items are completed for the actual shipped files.** Adding citations alone does not meet source/notice obligations.
 
@@ -18,7 +18,7 @@ Lightweight includes the media tools. Full also includes the local speech, trans
 2. Provide the complete corresponding source and build/configuration information required for the exact GPL/LGPL binaries. The Gyan FFmpeg build uses `--enable-gpl --enable-version3`, and its incorporated libraries need their own source/notice coverage. The official PyInstaller-built `yt-dlp.exe` includes GPLv3+ dependencies. Review PyAV's bundled FFmpeg libraries separately. Generic upstream homepage links do not establish correspondence to the shipped binary.
 3. Retain Qt/PySide/Shiboken GPL/LGPL notices and the exact source/replacement information. Keep Qt DLLs replaceable and provide instructions to run with compatible replacements. Review every bundled Qt module: some add-ons have GPL-only licensing even if the GUI uses only a subset.
 4. Review CUDA/cuBLAS/cuDNN and other proprietary redistributable terms for the exact versions and permitted files. Preserve their notices; an open-source project license does not replace NVIDIA or Microsoft redistribution terms.
-5. Preserve PyInstaller's bootloader licensing exception and notices. Check all frozen worker dependencies, tokenizer data, OpenCC dictionaries and embedded packages. Do not include locally cached model weights, private recordings or user databases.
+5. Preserve PyInstaller's bootloader licensing exception and notices. Check the shared Python runtime, all worker dependencies, tokenizer data, OpenCC dictionaries and embedded packages. Do not include locally cached model weights, private recordings or user databases.
 6. Publish the applicable licenses, source archives/build instructions, full software inventory and checksums alongside the binary assets. State the actual validation scope and known Qwen short-fragment repetition limitation from [RELEASE_VALIDATION.md](RELEASE_VALIDATION.md). Do not advertise universal transcription quality or a bug-free guarantee.
 
 Primary licensing references:

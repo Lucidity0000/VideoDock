@@ -2,7 +2,7 @@
 
 from PySide6.QtCore import Qt
 
-from . import dependencies
+from . import components, dependencies
 from .caption_models import is_ready, model_spec
 from .i18n import tr
 
@@ -40,14 +40,25 @@ def model_state(root, spec, workers, states, *, installed=None):
     return "Retry / resume" if progress.get("state") == "Retry / resume" else "Not downloaded"
 
 
-def refresh_download(combo, status, download, root, workers, states, *, translation=False):
+def refresh_download(combo, status, download, root, workers, states, *, translation=False, settings=None):
     key = combo.currentData()
     download.setVisible(bool(key))
     if not key:
         status.setText(tr("Optional word alignment is off."))
         download.setEnabled(False)
         return
-    if not dependencies.local_models_available():
+    if components.managed():
+        missing = components.missing(model_spec(key), settings)
+        if missing and key not in workers:
+            family = components.VARIANTS[missing]
+            title = tr(components.TITLES[family]) + (" · NVIDIA" if missing != family else "")
+            status.setText(tr("Needs {0}", title))
+            download.setText(tr("Set up…"))
+            download.setToolTip(tr("Choose an engine and review the download size."))
+            download.setEnabled(True)
+            return
+        download.setToolTip("")
+    elif not dependencies.local_models_available():
         status.setText(tr(dependencies.LOCAL_MODELS_NOTICE))
         download.setText(tr("Requires Full"))
         download.setToolTip(tr(dependencies.LOCAL_MODELS_NOTICE))

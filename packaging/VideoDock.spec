@@ -5,7 +5,6 @@ import tomllib
 from pathlib import Path
 
 parser = argparse.ArgumentParser()
-parser.add_argument('--portable', action='store_true')
 parser.add_argument('--app-icon')
 options = parser.parse_args()
 root = Path(SPECPATH).parent
@@ -13,10 +12,7 @@ version = tomllib.loads((root / 'pyproject.toml').read_text(encoding='utf-8'))['
 vendor = root / 'vendor'
 entries = [str(root / 'run_videodock.py')]
 tools = ['yt-dlp.exe', 'ffmpeg.exe', 'ffprobe.exe', 'deno.exe']
-if options.portable:
-    entries.append(str(root / 'run_videodock_cli.py'))
-else:
-    tools.append('VideoDockWorker.exe')
+entries.append(str(root / 'run_videodock_cli.py'))
 a = Analysis(
     entries,
     pathex=[str(root)],
@@ -26,10 +22,11 @@ a = Analysis(
            (str(root / 'README.md'), '.'), (str(root / 'RELEASE_VALIDATION.md'), '.'),
            (str(root / 'CHANGELOG.md'), '.'),
            *((str(root / 'docs' / name), 'docs')
-             for name in ('guide.md', 'captions.md', 'development.md', 'downloads.png')),
+             for name in ('guide.md', 'captions.md', 'development.md', 'downloads.png', 'components.png')),
            (str(root / 'requirements-inference.lock.txt'), '.'),
            (str(root / 'packaging' / 'inference-runtime.lock.json'), '.'),
            (str(root / 'videodock' / 'model_catalog.json'), 'videodock'),
+           (str(root / 'videodock' / 'component_catalog.json'), 'videodock'),
            (str(root / 'videodock' / 'assets'), 'videodock/assets'),
            (str(root / 'videodock' / 'locales'), 'videodock/locales')],
     hiddenimports=[], hookspath=[], hooksconfig={}, runtime_hooks=[],
@@ -40,13 +37,14 @@ a = Analysis(
 # shadow the system library, and make QtCore fail with a missing entry point.
 a.binaries = [entry for entry in a.binaries
               if not re.fullmatch(r'icu(?:uc|in|dt)\d*\.dll', Path(entry[0]).name.lower())]
-if options.portable:
-    # No PDF viewer or QML virtual keyboard. Those plugins bring in an
-    # otherwise unused QML, Quick, PDF and software OpenGL runtime.
-    unused = {'qtvirtualkeyboardplugin.dll', 'qpdf.dll', 'qt6pdf.dll', 'qt6virtualkeyboard.dll',
-              'qt6quick.dll', 'qt6qml.dll', 'qt6qmlmeta.dll', 'qt6qmlmodels.dll',
-              'qt6qmlworkerscript.dll', 'qt6opengl.dll', 'opengl32sw.dll'}
-    a.binaries = [entry for entry in a.binaries if Path(entry[0]).name.lower() not in unused]
+# No PDF viewer or QML virtual keyboard. Exclude unused runtime plugins and
+# stale development package metadata. The worker sees only installed engine pins.
+unused = {'qtvirtualkeyboardplugin.dll', 'qpdf.dll', 'qt6pdf.dll', 'qt6virtualkeyboard.dll',
+          'qt6quick.dll', 'qt6qml.dll', 'qt6qmlmeta.dll', 'qt6qmlmodels.dll',
+          'qt6qmlworkerscript.dll', 'qt6opengl.dll', 'opengl32sw.dll'}
+a.binaries = [entry for entry in a.binaries if Path(entry[0]).name.lower() not in unused]
+a.datas = [entry for entry in a.datas
+           if not Path(entry[0]).parts[0].startswith(('ctranslate2-', 'faster_whisper-', 'yt_dlp-', 'yt_dlp_ejs-'))]
 
 pyz = PYZ(a.pure)
 # PyInstaller puts the common runtime hooks before the entry scripts.
@@ -62,12 +60,7 @@ def application(index, name, console):
 
 
 executables = [application(0, 'VideoDock', False)]
-if options.portable:
-    executables.append(application(1, 'videodock-cli', True))
-runtime_datas = [] if options.portable else [
-                 ('vendor/' + name + '/' + path.relative_to(vendor / name).as_posix(), str(path), 'DATA')
-                 for name in ('inference', 'llama', 'cuda12')
-                 for path in (vendor / name).rglob('*') if path.is_file()]
-coll = COLLECT(*executables, a.binaries, a.datas, runtime_datas,
+executables.append(application(1, 'videodock-cli', True))
+coll = COLLECT(*executables, a.binaries, a.datas,
                strip=False, upx=False, name=f'VideoDock-{version}')
 

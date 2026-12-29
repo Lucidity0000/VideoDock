@@ -20,6 +20,8 @@ def main():
     parser.add_argument("--packaged", action="store_true")
     parser.add_argument("--app-dir", type=Path, help="Use the worker inside this portable build")
     parser.add_argument("--output", type=Path, help="New isolated output directory")
+    parser.add_argument("--engine-data", type=Path, help="Isolated test profile with speech installed")
+    parser.add_argument("--check-release", action="store_true", help="Wait for the model to be unloaded, then restart")
     args = parser.parse_args()
     args.packaged = args.packaged or args.app_dir is not None
     from videodock import __version__
@@ -29,6 +31,8 @@ def main():
         output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=args.output is None)
     os.environ.update(QT_QPA_PLATFORM="offscreen", VIDEODOCK_DATA_DIR=str(output / "data"), HF_HUB_OFFLINE="1")
+    if args.engine_data:
+        os.environ.update(VIDEODOCK_DATA_DIR=str(args.engine_data.resolve()), VIDEODOCK_COMPONENT_MODE="managed")
     from PySide6.QtWidgets import QApplication
 
     from videodock import controller
@@ -45,7 +49,8 @@ def main():
         folder = args.app_dir.resolve() if args.app_dir else ROOT / "dist" / f"VideoDock-{__version__}"
         resources = folder / "_internal"
         os.environ["VIDEODOCK_RESOURCE_DIR"] = str(resources)
-        controller.worker_command = lambda: [str(resources / "vendor/VideoDockWorker.exe")]
+        from videodock.dependencies import packaged_worker_command
+        controller.worker_command = lambda: packaged_worker_command(resources)
     source = output / "checkpoint-65s.wav"
     subprocess.run([find_binary("ffmpeg"), "-nostdin", "-y", "-v", "error", "-stream_loop", "-1", "-i", str(fixture),
                     "-t", "65", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(source)],
@@ -105,6 +110,17 @@ def main():
                   "timeline": timeline, "job": finished, "new_model_download": False, "power_action_executed": False}
         (output / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
         print("Real 65-second Base transcription: individual pause/resume, durable segment reuse, sidecars and timeline passed.")
+        if args.check_release:
+            wait(lambda: c.caption_id is None)
+            assert c.caption_worker and c.caption_idle_timer.isActive()
+            wait(lambda: not c.caption_worker, timeout=45)
+            assert not c.busy and not c._caption_closing
+            store.queue_captions([str(fixture)], settings, str(output / "restarted"))
+            next_id = store.jobs()[-1]["id"]
+            c.start("caption")
+            wait(lambda: store.get(next_id)["status"] in {"completed", "failed"})
+            assert store.get(next_id)["status"] == "completed"
+            print("Idle worker released after 30 seconds and the next job started a fresh worker.")
     finally:
         c.shutdown()
         wait(lambda: not c.busy, 30)

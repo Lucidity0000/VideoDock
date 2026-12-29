@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (
     QWidgetAction,
 )
 
-from . import __version__, dependencies
+from . import __version__, components, dependencies
 from .caption_models import model_spec, storage_folder, task_models
 from .caption_ui import CaptionEditor, ModelLibrary
 from .controller import QueueController, WorkerProcess
@@ -271,6 +271,7 @@ class SettingsPanel(QFrame):
         self.source.currentIndexChanged.connect(self._languages)
         self.source.currentIndexChanged.connect(self._source_changed)
         self.device.currentIndexChanged.connect(self._device_changed)
+        self.cpu_fallback.toggled.connect(self._device_changed)
         self.local_model.currentIndexChanged.connect(self.refresh_models)
         self.alignment_model.currentIndexChanged.connect(self.refresh_models)
         self.fallback_model.currentIndexChanged.connect(self.refresh_models)
@@ -334,15 +335,27 @@ class SettingsPanel(QFrame):
             self.model_states = states if states is not None else {}
         if self.model_root is None:
             return
+        device = self.engine_settings()
+        self.translation_panel.engine_settings = device
         for combo, status, download in [(self.local_model, self.model_status, self.download_button),
                                         (self.alignment_model, self.alignment_status, self.alignment_download)]:
             refresh_selector(combo, self.model_root, self.model_workers, self.model_states)
-            refresh_download(combo, status, download, self.model_root, self.model_workers, self.model_states)
+            refresh_download(combo, status, download, self.model_root, self.model_workers, self.model_states,
+                             settings=device)
         self.translation_panel.refresh_model(self.model_root, self.model_workers, self.model_states)
         refresh_selector(self.fallback_model, self.model_root, self.model_workers, self.model_states)
 
+    def engine_settings(self):
+        # The engine can be installed before the rest of the form is complete.
+        return DownloadSettings(caption_device=self.device.currentData(), cpu_fallback=self.cpu_fallback.isChecked())
+
+    @Slot(str)
+    def request_model(self, key):
+        self.model_controller.start_model_download(key, self.engine_settings())
+
     def bind_models(self, store, controller):
         self.model_store, self.model_controller = store, controller
+        self.download_model.connect(self.request_model)
         controller.models_changed.connect(self.refresh_models)
         self.refresh_models()
 
@@ -467,12 +480,15 @@ class SettingsPanel(QFrame):
 
     def _device_changed(self):
         self._enabled()
+        if components.managed():
+            self.refresh_models()
 
     def use_model(self, key):
         spec = model_spec(key)
-        if spec.get("format"):
+        if spec.get("format") or components.managed():
+            gpu = not components.managed() or components.required(spec, cuda=True) in components.installed()
             self.device.blockSignals(True)
-            self.device.setCurrentIndex(self.device.findData("cuda"))
+            self.device.setCurrentIndex(self.device.findData("cuda" if gpu else "cpu"))
             self.device.blockSignals(False)
         if spec.get("task") == "translation":
             self.translation_panel.model.setCurrentIndex(self.translation_panel.model.findData(key))
@@ -544,7 +560,6 @@ class OverrideDialog(QDialog):
         layout = QVBoxLayout(self)
         self.panel = SettingsPanel(settings)
         if parent:
-            self.panel.download_model.connect(parent.controller.start_model_download)
             self.panel.bind_models(parent.store, parent.controller)
         self.panel.set_details(item)
         layout.addWidget(self.panel)
@@ -665,6 +680,7 @@ class MainWindow(QMainWindow):
         self.controller.progress.connect(self.update_progress)
         self.controller.uploads_changed.connect(self.refresh_uploads)
         self.controller.models_changed.connect(self.refresh_models)
+        self.controller.component_requested.connect(self.setup_engine)
         self.controller.message.connect(self.show_notice)
         self.controller.idle.connect(self._close_when_idle)
         from .desktop import DesktopIntegration
@@ -706,7 +722,8 @@ class MainWindow(QMainWindow):
             self.download_settings_page.layout().insertWidget(
                 self.download_settings_page.layout().count() - 1, panel, 1
             )
-            panel.download_model.connect(self.controller.start_model_download)
+            panel.model_controller = self.controller
+            panel.download_model.connect(panel.request_model)
             self.refresh_models()
             index = self.preview_index()
             if index >= 0:
@@ -1233,6 +1250,14 @@ class MainWindow(QMainWindow):
         if self._settings_panel is not None:
             self._settings_panel.refresh_models(storage_folder(self.store), self.controller.model_workers,
                                                 self.controller.model_states)
+
+    def setup_engine(self, model_id, key):
+        from .component_ui import ComponentDialog
+
+        parent = QApplication.activeModalWidget() or self
+        dialog = ComponentDialog(self.controller, parent, model_id=model_id, requested=key)
+        dialog.exec()
+        dialog.deleteLater()
 
     def use_model(self, key):
         self.settings_panel.use_model(key)
@@ -2295,7 +2320,7 @@ class MainWindow(QMainWindow):
         self.prioritize_action.setEnabled(prioritizable)
         self.remove_button.setEnabled(bool(jobs))
         can_download_model = (any(job["status"] == "waiting_model" for job in jobs)
-                              and dependencies.local_models_available())
+                              and (components.managed() or dependencies.local_models_available()))
         for action in (self.cancel_button, self.retry_button, self.remove_button):
             action.setVisible(action.isEnabled())
         if self._queue_page.ready:
@@ -2328,7 +2353,8 @@ class MainWindow(QMainWindow):
             job = self.store.get(identifier)
             if job and job["status"] == "waiting_model":
                 self.controller.start_model_download(
-                    job.get("waiting_model_id") or job["settings"]["caption_model"]
+                    job.get("waiting_model_id") or job["settings"]["caption_model"],
+                    DownloadSettings.from_dict(job["settings"]),
                 )
 
     def import_subtitles(self):

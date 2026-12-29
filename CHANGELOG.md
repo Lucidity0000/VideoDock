@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.0 — 2026-12-29
+
+- Replace the Lightweight and Full Windows builds with one core. Existing queues, settings, saved media and model folders carry over.
+- Add [Models → Components](docs/captions.md#local-engines) in English and Traditional Chinese. Install only the required CPU or NVIDIA engines, review download sizes, switch versions, verify, repair and remove them.
+- Share pinned libraries across engines. Check the SHA-256 digest and startup of each new engine before activating it. Preserve partial downloads and let users clear unused files.
+- Add [command-line management and offline installation](docs/guide.md#manage-local-engines). Keep local jobs waiting for their specific engine while other stages continue.
+- Reuse loaded models across adjacent jobs and release idle workers after 30 seconds. Share Python’s native libraries between the desktop and workers.
+- Add [packaged memory measurements](RELEASE_VALIDATION.md) and end-to-end CPU and GPU checks.
+
 ## 0.7.0 — 2026-12-29
 
 This source update adds a lighter Windows setup and a redesigned desktop. See the [Windows quick start](README.md#run-on-windows) and [measured results](RELEASE_VALIDATION.md).

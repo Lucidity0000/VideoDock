@@ -1,4 +1,4 @@
-"""Verify a local speech job across both packaged CLIs using one isolated queue."""
+"""Verify a local speech job before, during and after an engine installation using one isolated queue."""
 
 from __future__ import annotations
 
@@ -24,7 +24,8 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="Fresh directory for test data and reports")
-    parser.add_argument("--dist", type=Path, default=ROOT / "dist")
+    parser.add_argument("--app-dir", type=Path, default=ROOT / "dist" / f"VideoDock-{__version__}")
+    parser.add_argument("--source", type=Path, help="Offline directory of pinned CPU wheels")
     args = parser.parse_args()
     fixtures = ROOT / ".test-artifacts/local-captions"
     models = fixtures / "models"
@@ -51,20 +52,25 @@ def main():
     finally:
         store.close()
 
-    def cli(profile, *args_list, expected_code=0):
-        exe = args.dist.resolve() / f"VideoDock-{__version__}-{profile}" / "videodock-cli.exe"
+    def cli(*args_list, expected_code=0):
+        exe = args.app_dir.resolve() / "videodock-cli.exe"
         result = subprocess.run([str(exe), "--data-dir", str(data), "--json", *args_list], env=env, cwd=output,
-                                check=False, timeout=180, capture_output=True, text=True, encoding="utf-8",
+                                check=False, timeout=600, capture_output=True, text=True, encoding="utf-8",
                                 **subprocess_flags())
-        assert result.returncode == expected_code, (profile, result.returncode, result.stdout, result.stderr)
+        assert result.returncode == expected_code, (args_list, result.returncode, result.stdout, result.stderr)
         return [json.loads(line) for line in result.stdout.splitlines() if line]
 
-    cli("Lightweight", "run", "--stage", "caption", expected_code=3)
-    (waiting,) = cli("Lightweight", "jobs")[0]
-    assert waiting["id"] == identifier and waiting["status"] == "waiting_model" and "full build" in waiting["error"]
+    cli("run", "--stage", "caption", expected_code=3)
+    (waiting,) = cli("jobs")[0]
+    assert waiting["id"] == identifier and waiting["status"] == "waiting_model" and "Components" in waiting["error"]
     assert not (output / "subtitles").exists() or not list((output / "subtitles").rglob("*.srt"))
-    cli("Full", "run", "--stage", "caption")
-    (finished,) = cli("Lightweight", "jobs")[0]
+    cli("components", "install", "cpu", *(["--source", str(args.source.resolve())] if args.source else []))
+    cli("components", "verify", "cpu")
+    cli("run", "--stage", "caption")
+    cli("components", "remove", "cpu")
+    assert is_ready(models, model_spec("base"))
+    assert not any(row["installed"] for row in cli("components", "list")[0])
+    (finished,) = cli("jobs")[0]
     assert finished["id"] == identifier and finished["status"] == "completed", finished
     (sidecar,) = (output / "subtitles").glob("*.srt")
     assert "country" in sidecar.read_text(encoding="utf-8").lower()
@@ -72,7 +78,7 @@ def main():
     (output / "report.json").write_text(json.dumps({"waiting": waiting, "completed": finished,
                                                    "media_preserved": True, "caption": sidecar.name},
                                                   indent=2, ensure_ascii=False), encoding="utf-8")
-    print("Lightweight retained the job. Full completed it on CPU. Lightweight reopened the result.")
+    print("Core retained the job. Installing CPU resumed it. Removal preserved the result and the weights.")
 
 
 if __name__ == "__main__":

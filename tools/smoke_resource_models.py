@@ -65,9 +65,10 @@ def main():
     if not args.download:
         return
     if args.packaged:
-        worker = ROOT / "dist" / f"VideoDock-{__version__}" / "_internal" / "vendor" / "VideoDockWorker.exe"
-        assert worker.is_file(), worker
-        controller_module.worker_command = lambda: [str(worker)]
+        from videodock.dependencies import packaged_worker_command
+        worker = packaged_worker_command(ROOT / "dist" / f"VideoDock-{__version__}" / "_internal")
+        assert Path(worker[0]).is_file(), worker
+        controller_module.worker_command = lambda: worker
 
     from PySide6.QtWidgets import QApplication
 

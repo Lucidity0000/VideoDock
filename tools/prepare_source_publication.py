@@ -16,11 +16,10 @@ ROOT_FILES = (
     ".gitignore", "LICENSE", "README.md", "THIRD_PARTY_NOTICES.md", "CREDITS.md",
     "CITATION.cff", "CHANGELOG.md", "DISTRIBUTION.md", "RELEASE_VALIDATION.md",
     "pyproject.toml", "requirements.txt", "requirements-core.txt", "requirements-dev.txt", "requirements-inference.txt",
-    "requirements-inference.lock.txt", "run_videodock.py", "run_videodock_cli.py", "run_worker.py",
-    "run_inference_worker.py",
+    "requirements-inference.lock.txt", "run_videodock.py", "run_videodock_cli.py",
     "setup.ps1", "start.ps1", "docs/guide.md", "docs/captions.md", "docs/development.md", "docs/downloads.png",
-    "packaging/dependencies.lock.json", "packaging/inference-runtime.lock.json",
-    "videodock/model_catalog.json", "videodock/locales/zh-Hant.json",
+    "docs/components.png", "packaging/dependencies.lock.json", "packaging/inference-runtime.lock.json",
+    "videodock/model_catalog.json", "videodock/component_catalog.json", "videodock/locales/zh-Hant.json",
 )
 # JSON is explicit above. A settings backup or OAuth client can have any filename.
 EXTENSIONS = {".py", ".spec", ".iss", ".ps1", ".svg", ".yml", ".yaml"}
@@ -43,7 +42,7 @@ def publication_bytes(path: Path) -> bytes:
     relative = path.relative_to(ROOT)
     if path.resolve(strict=True) != path:
         raise SystemExit(f"Linked path is not allowed in source snapshots: {relative}")
-    if relative.as_posix() == "docs/downloads.png":
+    if relative.as_posix() in ("docs/downloads.png", "docs/components.png"):
         data = path.read_bytes()
         if not data.startswith(b"\x89PNG\r\n\x1a\n"):
             raise SystemExit(f"Expected a PNG screenshot: {relative}")

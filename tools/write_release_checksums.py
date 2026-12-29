@@ -36,8 +36,9 @@ def main():
     all_files = dist / f"VideoDock-{version}-SHA256FILES.txt"
     all_files.write_text("".join(f"{value}  {name}\n" for name, value in hashes.items()), encoding="utf-8")
     names = [f"VideoDock-{version}/VideoDock.exe",
-             f"VideoDock-{version}/_internal/vendor/VideoDockWorker.exe",
-             f"VideoDock-{version}/_internal/vendor/inference/VideoDockInferenceWorker.exe"]
+             f"VideoDock-{version}/videodock-cli.exe",
+             f"VideoDock-{version}/_internal/python.exe",
+             f"VideoDock-{version}/_internal/videodock/component_catalog.json"]
     lines = [f"{hashes[name]}  {name}\n" for name in names]
     lines.extend(f"{digest(path)}  {path.name}\n" for path in [installer, all_files])
     sums = dist / f"VideoDock-{version}-SHA256SUMS.txt"

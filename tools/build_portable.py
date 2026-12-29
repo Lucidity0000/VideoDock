@@ -12,13 +12,19 @@ import sys
 import tempfile
 import time
 import tomllib
+import zipfile
+from importlib.metadata import distribution
+from importlib.util import find_spec
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
-RUNTIME_PYTHON = ROOT / ".venv-inference" / "Scripts" / "python.exe"
 TOOLS = ("deno.exe", "ffprobe.exe", "ffmpeg.exe", "yt-dlp.exe", "ffmpeg-LICENSE")
-LOCAL_ML = ("faster_whisper", "ctranslate2", "onnxruntime", "tokenizers", "av", "sentencepiece")
+WORKER_MODULES = """
+__init__ additional_captions caption_models caption_pipeline captions component_install component_runtime
+components dependencies drive engine inference_client inference_worker languages media memory_policy
+models processes subtitles transcription translation updater windows_job worker
+""".split()
 
 
 def windows_icon(path):
@@ -78,66 +84,71 @@ def install_verified_folder(app, target):
 def build_environment(work):
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYINSTALLER_CONFIG_DIR": str(work / "cache"),
            "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "VIDEODOCK_DATA_DIR": str(work / "appdata")}
+    # Keep unrelated OpenSSL, ICU and UCRT copies on the developer's PATH out of the release.
+    windows = Path(os.environ["WINDIR"])
+    base = Path(sys.base_prefix)
+    env["PATH"] = os.pathsep.join(str(p) for p in
+                                  (base, base / "DLLs", Path(sys.executable).parent, windows / "System32", windows))
     env.pop("VIDEODOCK_RESOURCE_DIR", None)
     env.pop("VIDEODOCK_INFERENCE_SOURCE", None)
     return env
 
 
-def freeze_worker(work, logs, env, icon, *, full):
-    # A directory worker loads its DLLs directly. A one-file archive would unpack
-    # the same dependencies to a fresh temporary directory on every queue job.
-    args = ["--onedir", "--console", "--name", "VideoDockWorker", "--contents-directory", "worker-runtime",
-            "--specpath", str(work), "--icon", str(icon), "--add-data", f"{ROOT / 'videodock/model_catalog.json'};videodock"]
-    skipped = ["PySide6", "yt_dlp", "torch", "transformers", "transcribe_cpp"]
-    if not full:
-        skipped.extend(LOCAL_ML)
-        skipped.extend(["huggingface_hub", "scipy", "numpy"])
-    for module in skipped:
-        args.extend(["--exclude-module", module])
-    for module in ("opencc", *(LOCAL_ML if full else ())):
-        args.extend(["--collect-all", module])
-    freeze(sys.executable, work / "worker", work / "output", [*args, "run_worker.py"], logs, env)
-    return work / "output" / "VideoDockWorker"
+def build_worker(target: Path):
+    """Build an isolated interpreter with a closed module search path, without pip or ML."""
+    base = Path(sys.base_prefix)
+    # Desktop and worker use *the same* CPython build. Keep one set of native
+    # modules and DLLs in _internal, with a private worker module search path.
+    resources = target.parent.parent
+    target.mkdir(parents=True)
+    shutil.copy2(base / "LICENSE.txt", target / "LICENSE.txt")
+    for name in ("python.exe", "python312.dll", "python3.dll", "vcruntime140.dll", "vcruntime140_1.dll"):
+        shutil.copy2(base / name, resources / name)
+    for path in (base / "DLLs").iterdir():
+        if path.suffix in (".pyd", ".dll") and not path.name.startswith(("tk", "tcl", "_tk", "_test", "_ctypes_test")):
+            shutil.copy2(path, resources / path.name)
+    lib = base / "Lib"
+    skip = {"site-packages", "test", "tkinter", "turtledemo", "idlelib", "venv", "ensurepip", "lib2to3"}
+    with zipfile.ZipFile(target / "python312.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
+        for path in sorted(lib.iterdir()):
+            if path.suffix == ".py" and path.name not in ("sitecustomize.py", "usercustomize.py"):
+                bundle.write(path, path.name)
+            elif path.is_dir() and path.name not in skip and (path / "__init__.py").is_file():
+                for file in sorted(path.rglob("*.py")):
+                    if "test" not in file.relative_to(lib).parts:
+                        bundle.write(file, file.relative_to(lib))
+    # Exclude site initialization, the working directory, PYTHONPATH and user-site packages.
+    (resources / "python._pth").write_text(
+        "vendor/worker-runtime/python312.zip\nvendor/worker-runtime\n.\n", encoding="ascii"
+    )
+    for module, dist in (("opencc", "opencc-python-reimplemented"), ("filelock", "filelock")):
+        shutil.copytree(Path(find_spec(module).origin).parent, target / module,
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        metadata = distribution(dist)
+        for file in metadata.files:
+            if file.parts[0].endswith(".dist-info") and file.name in ("METADATA", "LICENSE", "LICENSE.txt"):
+                dest = target / file
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(metadata.locate_file(file), dest)
+    source = ROOT / "videodock"
+    (target / "videodock").mkdir()
+    for name in [*(module + ".py" for module in WORKER_MODULES), "model_catalog.json", "component_catalog.json"]:
+        shutil.copy2(source / name, target / "videodock" / name)
 
 
 def freeze_desktop(work, logs, env, icon):
     freeze(sys.executable, work / "desktop", work / "output",
-           ["packaging/VideoDock.spec", "--", "--portable", "--app-icon", icon], logs, env)
+           ["packaging/VideoDock.spec", "--", "--app-icon", icon], logs, env)
     return work / "output" / f"VideoDock-{VERSION}"
 
 
-def build(profile, target, work, logs, desktop, icon):
-    print(f"Building VideoDock {VERSION} ({profile})", flush=True)
-    full = profile == "full"
+def build(target, work, logs):
+    print(f"Building VideoDock {VERSION}", flush=True)
     env = build_environment(work)
-    worker = freeze_worker(work, logs, env, icon, full=full)
-    app = work / "app"
-    shutil.copytree(desktop, app)
-    resources = app / "_internal"
-    vendor = resources / "vendor"
-    for name in ("VideoDockWorker.exe", "worker-runtime"):
-        (worker / name).rename(vendor / name)
-    if full:
-        for name in ("cuda12", "llama"):
-            source = ROOT / "vendor" / name
-            destination = vendor / name
-            destination.mkdir()
-            for file in source.iterdir():
-                if file.is_file() and file.suffix.lower() in {".dll", ".exe", ".txt", ".md"}:
-                    shutil.copy2(file, destination / file.name)
-        freeze(RUNTIME_PYTHON, work / "inference", vendor, ["packaging/VideoDockInferenceWorker.spec"], logs, env)
-        executable = vendor / "inference" / "VideoDockInferenceWorker.exe"
-        result = subprocess.run([executable], input='{"action":"capabilities"}' + "\n", capture_output=True,
-                                text=True, encoding="utf-8", timeout=60, check=True, env=env)
-        if not any(json.loads(line).get("value", {}).get("memory_controls") is True
-                   for line in result.stdout.splitlines() if line.startswith("{")):
-            raise SystemExit("Inference helper failed the memory controls check.")
-    else:
-        (resources / "LIGHTWEIGHT.txt").write_text(
-            "The lightweight build omits local speech recognition and translation runtimes.\n"
-            "Use the full build for those features. Both builds use the same VideoDock data.\n",
-            encoding="utf-8",
-        )
+    icon = work / "VideoDock.ico"
+    windows_icon(icon)
+    app = freeze_desktop(work, logs, env, icon)
+    build_worker(app / "_internal/vendor/worker-runtime")
     if not (app / "videodock-cli.exe").is_file():
         raise SystemExit("Console entry point missing.")
     print("Checking all seven pages, CLI and local download...", flush=True)
@@ -145,46 +156,33 @@ def build(profile, target, work, logs, desktop, icon):
         logs / "smoke.log", env, timeout=360)
     size = sum(p.stat().st_size for p in app.rglob("*") if p.is_file())
     install_verified_folder(app, target)
-    result = {"version": VERSION, "profile": profile, "target": str(target), "bytes": size,
-              "gui_cli_worker_smoke": True, "inference_memory_controls": full}
+    result = {"version": VERSION, "profile": "modular", "target": str(target), "bytes": size,
+              "gui_cli_worker_smoke": True}
     (logs / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     print(f"Ready  {target / 'VideoDock.exe'}  ({size / 2**20:,.1f} MiB)", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", choices=("lightweight", "full", "both"), default="full")
-    options = parser.parse_args()
-    if sys.platform != "win32":
-        parser.error("Run this build on Windows.")
-    profiles = ("lightweight", "full") if options.profile == "both" else (options.profile,)
+    parser.parse_args()
+    if sys.platform != "win32" or sys.version_info[:2] != (3, 12) or struct.calcsize("P") != 8:
+        parser.error("Run this build with Windows x64 CPython 3.12.")
     dist, scratch = ROOT / "dist", ROOT / "build"
     for folder in (dist, scratch):
         if not folder.resolve().is_relative_to(ROOT):
             parser.error("The build and dist directories must live in this workspace.")
         folder.mkdir(exist_ok=True)
-    targets = {p: dist / f"VideoDock-{VERSION}-{p.capitalize()}" for p in profiles}
-    for path in targets.values():
-        if path.exists() or path.resolve().parent != dist.resolve():
-            parser.error(f"Choose a fresh build location. The output already exists or is invalid: {path}")
+    target = dist / f"VideoDock-{VERSION}"
+    if target.exists() or target.resolve().parent != dist.resolve():
+        parser.error(f"Choose a fresh build location. The output already exists or is invalid: {target}")
     if not all((ROOT / "vendor" / name).is_file() for name in TOOLS):
         parser.error("Run setup.ps1 first to install the verified desktop tools.")
-    if "full" in profiles and (not RUNTIME_PYTHON.is_file() or
-                               not all((ROOT / "vendor" / name).is_dir() for name in ("cuda12", "llama"))):
-        parser.error("Run setup.ps1 without -Lightweight to prepare the additional runtimes.")
     receipts = ROOT / ".test-artifacts" / "portable"
     receipts.mkdir(exist_ok=True, parents=True)
     logs = Path(tempfile.mkdtemp(prefix="windows-", dir=receipts))
     print(f"Build log  {logs}", flush=True)
     with tempfile.TemporaryDirectory(prefix="videodock-", dir=scratch) as folder:
-        work = Path(folder)
-        icon = work / "VideoDock.ico"
-        windows_icon(icon)
-        desktop = freeze_desktop(work, logs, build_environment(work), icon)
-        for profile, path in targets.items():
-            (work / profile).mkdir()
-            (logs / profile).mkdir()
-            build(profile, path, work / profile, logs / profile, desktop, icon)
+        build(target, Path(folder), logs)
 
 
 if __name__ == "__main__":

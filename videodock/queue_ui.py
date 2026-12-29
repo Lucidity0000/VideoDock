@@ -109,7 +109,6 @@ class BulkSettingsDialog(QDialog):
         split.addWidget(self.fields)
         self.panel = SettingsPanel(DownloadSettings.from_dict(jobs[0]["settings"]))
         self.panel.bind_models(parent.store, parent.controller)
-        self.panel.download_model.connect(parent.controller.start_model_download)
         # Compare with the controls after loading: font/model selectors can normalize
         # saved values to what this system displays without the user editing them.
         self.initial_settings = self.panel.settings().to_dict()

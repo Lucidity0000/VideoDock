@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 
+from . import components
 from .dependencies import LOCAL_MODELS_NOTICE
 from .engine import download, extract, inspect_urls
 from .models import summarize_info
@@ -80,6 +81,8 @@ def error_message(error):
     if isinstance(error, ModuleNotFoundError) and error.name in {
         "faster_whisper", "ctranslate2", "av", "numpy", "onnxruntime", "sentencepiece", "tokenizers",
     }:
+        if components.managed():
+            return "An engine dependency is missing. Choose Repair under Models → Components."
         return LOCAL_MODELS_NOTICE
     return str(error)
 
@@ -118,6 +121,10 @@ def main() -> int:
         if request["action"] == "caption_service":
             from pathlib import Path
 
+            if components.managed():
+                from .component_runtime import activate
+
+                activate("cpu")
             from .captions import CaptionEngine, WaitingForModel, reexport
 
             engine = CaptionEngine()
@@ -141,6 +148,13 @@ def main() -> int:
                 cancel.clear()
                 caption_emit({"type": "caption_idle"})
                 request = requests.get()
+        elif request["action"] == "component_change":
+            from pathlib import Path
+
+            from .component_install import change
+
+            source = Path(request["source"]) if request.get("source") else None
+            change(request["operation"], request.get("key"), cancel, emit, source=source)
         elif request["action"] == "model_download":
             from pathlib import Path
 

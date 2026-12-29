@@ -19,10 +19,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="Fresh isolated output directory")
     parser.add_argument("--app-dir", type=Path, help="Use the worker from this local build")
+    parser.add_argument("--engine-data", type=Path, help="Isolated profile with CPU speech installed")
     args = parser.parse_args()
     output = args.output.resolve() if args.output else ROOT / ".test-artifacts/ui-refresh/download-button"
     output.mkdir(parents=True, exist_ok=args.output is None)
     os.environ.update(QT_QPA_PLATFORM="offscreen", VIDEODOCK_DATA_DIR=str(output / "appdata"))
+    if args.engine_data:
+        os.environ.update(VIDEODOCK_DATA_DIR=str(args.engine_data.resolve()), VIDEODOCK_COMPONENT_MODE="managed")
     from PySide6.QtWidgets import QApplication
 
     from videodock import controller
@@ -32,10 +35,9 @@ def main():
 
     if args.app_dir:
         resources = args.app_dir.resolve() / "_internal"
-        if (resources / "LIGHTWEIGHT.txt").is_file():
-            parser.error("Local model installation requires the Full build.")
         os.environ["VIDEODOCK_RESOURCE_DIR"] = str(resources)
-        controller.worker_command = lambda: [str(resources / "vendor/VideoDockWorker.exe")]
+        from videodock.dependencies import packaged_worker_command
+        controller.worker_command = lambda: packaged_worker_command(resources)
     app = QApplication([])
     store = Store(output / "appdata/videodock.sqlite3")
     models = output / "models"

@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 
+from . import components
 from .caption_models import check_cancel
 from .dependencies import data_directory, resource_directory, subprocess_flags
 from .memory_policy import custom_placement, placement_options
@@ -18,6 +19,12 @@ from .processes import Cancelled
 
 def inference_command(*, source=False):
     root = resource_directory()
+    if components.managed():
+        from .dependencies import packaged_worker_command
+
+        if components.bundled_python(root).is_file():
+            return packaged_worker_command(root, "videodock.inference_worker")
+        return [sys.executable, "-m", "videodock.inference_worker"]
     python = root / ".venv-inference/Scripts/python.exe"
     if (source or os.environ.get("VIDEODOCK_INFERENCE_SOURCE") == "1") and not getattr(sys, "frozen", False):
         if python.is_file():
@@ -38,7 +45,9 @@ class InferenceClient:
         self.process = None
         self.events = queue.Queue()
         self.errors = ""
-        self.device = settings.caption_device
+        from .components import execution_device
+
+        self.device = execution_device(spec, settings, emit)
         self.runtime = {}
         try:
             self._start()
@@ -59,6 +68,7 @@ class InferenceClient:
         self.events = queue.Queue()
         self.errors = ""
         env = os.environ.copy()
+        env["VIDEODOCK_COMPONENT_MODE"] = "managed" if components.managed() else "preinstalled"
         env.update(
             PYTHONIOENCODING="utf-8",
             PYTHONUNBUFFERED="1",

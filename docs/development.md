@@ -31,30 +31,31 @@ Run `.\.venv\Scripts\python.exe tools/benchmark_desktop.py` to measure 500 synth
 
 Run `.\.venv\Scripts\python.exe tools/benchmark_download.py --runs 5` to measure the media stage. It serves a short, generated video over the loopback interface and records elapsed time, page requests and media requests. Pass `--source <checkout>` to benchmark a different local revision with the same installed tools. See [validation results](../RELEASE_VALIDATION.md) for the measured comparisons.
 
+To measure a local release, run `.\.venv\Scripts\python.exe tools/benchmark_portable.py --runs 3 --output .test-artifacts\memory.json`. This uses offscreen windows with isolated data and a generated clip on localhost. Add `--engine-data <test-profile>` to include CPU transcription using the cached Base and speech fixtures. The benchmark reports working sets in bytes and medians in MiB.
+
 ## Windows builds
 
-### Portable folders
+### One portable folder
 
-Run [setup](../README.md#run-on-windows) for the desired profile first. Full needs the dedicated `.venv-inference` environment and the CUDA and llama.cpp runtimes prepared by `.\setup.ps1`. Install PyInstaller into the desktop environment with `.\.venv\Scripts\python.exe -m pip install pyinstaller==6.22.3` (also pinned in `requirements-dev.txt`). With the tools and packages available locally, choose one build command.
+Use a clean Windows x64 CPython **3.12** distribution with an ordinary standard library and OpenSSL. The portable builder packages that interpreter for isolated worker processes. Machine-specific Python builds that rely on external data files can fail the HTTPS smoke test. This build needs the media tools and packaging dependencies. It skips all speech, GPU and model downloads.
 
 ```powershell
-.\.venv\Scripts\python.exe tools/build_portable.py --profile lightweight
-.\.venv\Scripts\python.exe tools/build_portable.py --profile full
-.\.venv\Scripts\python.exe tools/build_portable.py --profile both
+.\setup.ps1
+.\.venv\Scripts\python.exe -m pip install pyinstaller==6.22.3
+.\.venv\Scripts\python.exe tools/build_portable.py
 ```
 
-The builder checks the GUI, console and worker with isolated app data and an HTTP video on localhost. It refuses to replace an existing target. Look in `.test-artifacts/portable/` for build logs.
-
-| Output in `dist/` | Included |
-| --- | --- |
-| `VideoDock-0.7.0-Lightweight/` | Media tools, creator captions, Library, queue, Drive and CLI |
-| `VideoDock-0.7.0-Full/` | All of the above, plus speech, translation and alignment runtimes |
-
-Keep each folder intact and launch `VideoDock.exe` or `videodock-cli.exe`. Open one copy at a time. Both profiles use the same database by default. Model weights are installed separately. These folders are unsigned. Review [distribution requirements](../DISTRIBUTION.md) before sharing a build.
+Open `dist\VideoDock-0.8.0\VideoDock.exe` or `videodock-cli.exe` and keep the folder intact. The builder refuses to replace an existing destination. It validates the GUI, both command-line entry points, the worker's isolated module paths and HTTPS context, a loopback media download, conversion, creator captions and a job waiting for a missing engine. Logs are under `.test-artifacts\portable\`.
 
 ### Installer
 
-For the separate installer workflow, prepare Full and install `requirements-dev.txt`. Run `.\packaging\build.ps1` to build the inference helper, caption worker and windowed GUI with PyInstaller, then compile a per-user installer. Use `-SkipInstaller` to build just the application or `-ISCC <path>` for an existing compiler. Otherwise the script can stage a hash-verified Inno Setup compiler under `build\`. This workflow replaces worker files under `vendor\`. Use a separate checkout for packaging if the current one is in use.
+For a fresh build with an installer, use `.\packaging\build.ps1` in place of the last command above. The script verifies the media tools, runs the portable builder, compiles a per-user installer and writes SHA-256 manifests. Use `-SkipInstaller` for the app alone or `-ISCC <path>` to select Inno Setup. If required, the script can stage a pinned compiler under `build\`. These builds are unsigned. Review [distribution requirements](../DISTRIBUTION.md) before sharing any binary.
+
+### Source environments
+
+Normal `setup.ps1` installs `requirements-core.txt` and marks the project environment for component management. The older `-Lightweight` option selects the same setup. To try the managed interface in an existing Python 3.12 development checkout without changing its marker, run `.\start.ps1 -Modular`.
+
+For development with preinstalled ML packages, run `.\setup.ps1 -DeveloperRuntime`. This optional path installs `requirements.txt` and populates `.venv-inference` and native assets in `vendor`. It can use several gigabytes. The packaging workflow does not require it. Use a separate virtual environment for tests or set `$env:VIDEODOCK_COMPONENT_MODE = 'preinstalled'` while running the developer test suite with `requirements-dev.txt`.
 
 ## Integration checks
 
@@ -66,13 +67,13 @@ Use the project Python for each script and a new output folder for each run. The
 
 ## Model checks
 
-Only run `--download` checks when you want to fetch the listed weights. These fixtures live under `.test-artifacts/`, separate from the application's model library.
+The isolated media, speech and translation fixtures live under `.test-artifacts/`. Only run commands that fetch models when you want those downloads. Use a fresh output directory for each check.
 
-- `tools/smoke_captions.py --download` installs and verifies Base, checks interruption and resume, then transcribes the pinned Whisper speech fixture offline. The checks cover embedding, burning and GPU fallback.
-- `tools/smoke_translation.py --download` installs the translation fixture and checks English to Traditional Chinese and Japanese translation, three embedded tracks and bilingual burning from one transcription.
-- For an installed Full folder, pass `--app-dir <folder> --output <new-folder>` to `tools/smoke_captions.py --offline`, `tools/smoke_queue_controls.py` or `tools/smoke_translation.py`. The captions and translation checks accept `--cpu-only`.
-- With the same fixtures and a fresh output directory, `tools/smoke_stage_queues.py --auto-download` checks handoffs in Full. Use `tools/smoke_profile_handoff.py --output <new-folder>` to check a shared job across both portable CLIs.
-- `tools/smoke_resource_models.py --check-sources` checks pinned repositories and asset URLs. Adding `--download` installs and verifies Index-Translate-2B Q4_K_M. After building, `--download --packaged --seed-from-source` reuses the verified partial file to check a ranged transfer through the worker.
+- `tools/smoke_captions.py --download` installs and verifies Base, checks interruption and resume, then transcribes a short test recording. `tools/smoke_translation.py --download` adds M2M100 and checks translated tracks and bilingual burn-in. Use a development environment with the preinstalled CPU dependencies for these fixture downloads.
+- Prepare an isolated engine profile with `.\dist\VideoDock-0.8.0\videodock-cli.exe --data-dir .test-artifacts\engines components install cpu`. Replace `cpu` with other engine IDs when running GPU tests.
+- Use `--app-dir <folder> --engine-data .test-artifacts/engines --output <new-folder>` with `tools/smoke_captions.py --offline --cpu-only`, `tools/smoke_queue_controls.py --check-release`, `tools/smoke_translation.py --cpu-only` and `tools/smoke_stage_queues.py --auto-download`. The queue test checks a 65-second recording and restarts a worker after idle release.
+- `tools/smoke_profile_handoff.py --output <new-folder>` verifies that a job waiting for an engine completes with the same ID after CLI installation. It downloads the CPU engine unless you specify `--source <folder>` with the [offline archives](guide.md#manage-local-engines).
+- `tools/smoke_resource_models.py --check-sources` checks pinned repositories and asset URLs. `tools/smoke_gpu_pipeline.py --app-dir <folder> --engine-data <test-profile> --models <fixture-root> --translator index-translate-2b-q4-k-m --align --without-toolkit --output <new-folder>` exercises the Qwen 4-bit speech model, Qwen aligner and Index 2B 4-bit translation model with CPU fallback disabled. It needs the corresponding verified models and NVIDIA engines.
 
 ## Architecture and dependency locks
 
@@ -84,8 +85,11 @@ Only run `--download` checks when you want to fetch the listed weights. These fi
 | Speech, subtitles, translation and checkpoints | `captions.py`, `caption_pipeline.py`, `subtitles.py`, `translation.py` |
 | Model verification and additional inference | `caption_models.py`, `additional_captions.py`, `inference_client.py`, `inference_worker.py` |
 | Worker protocol, command line and cloud uploads | `worker.py`, `cli.py`, `drive.py` |
+| Optional engines | `components.py`, `component_install.py`, `component_runtime.py`, `component_ui.py` |
 
-Download and model operations use disposable workers. Captioning and translation share a persistent worker. The windowed GUI excludes the local machine-learning libraries. The Full worker includes faster-whisper, CTranslate2, PyAV and ONNX VAD. Use `VIDEODOCK_INFERENCE_SOURCE=1` to select the source inference helper for diagnostics.
+Media, model and component transfers use disposable workers. Captioning and translation reuse one worker until it has been idle for 30 seconds. Helper processes keep Torch, transcribe.cpp and llama.cpp separate from CTranslate2. The desktop imports none of these ML libraries. The CPython worker shares the desktop’s native standard library. Its `python._pth` restricts imports to the packaged runtime, excluding the current directory, user site and environment overrides.
+
+[Engine pins](../videodock/component_catalog.json) identify the exact packages, sizes, HTTPS URLs and SHA-256 digests. Use `tools/lock_components.py` with Windows x64 CPython 3.12 to regenerate them deliberately and review the resulting diff. A single writer lock protects changes. Packages are staged separately, checked and activated with an atomic selection record. Model revisions and user jobs live outside this storage.
 
 The tool versions and hashes are in `packaging/dependencies.lock.json`. Only run `tools/fetch_dependencies.py --refresh` for a deliberate update. `requirements-inference.lock.txt` and `packaging/inference-runtime.lock.json` pin the additional runtime. The model catalog uses immutable revisions. Refresh it deliberately with `tools/lock_caption_models.py`, `tools/lock_translation_model.py` or `tools/lock_resource_models.py` and review the diff.
 

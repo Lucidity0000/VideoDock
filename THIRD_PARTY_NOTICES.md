@@ -1,7 +1,9 @@
 # Third-party software
 
-VideoDock runs the following tools as separate processes or uses their Python/Qt libraries:
+The Windows core includes CPython, PySide6, OpenCC, filelock and the media tools. The optional engines in [component_catalog.json](videodock/component_catalog.json) and the weights in [model_catalog.json](videodock/model_catalog.json) are downloaded independently. Their upstream licenses apply separately.
 
+- CPython and standard library, Python Software Foundation License. https://docs.python.org/3/license.html
+  The Windows validation build used [Python Build Standalone](https://github.com/astral-sh/python-build-standalone).
 - PySide6 / Qt: LGPLv3 / GPLv3 / commercial licenses. https://doc.qt.io/qtforpython-6/licenses.html
   Qt DLLs are shipped separately and can be replaced with compatible builds.
 - yt-dlp source and PyPI wheel: Unlicense. https://github.com/yt-dlp/yt-dlp
@@ -58,7 +60,7 @@ VideoDock runs the following tools as separate processes or uses their Python/Qt
 - PyAV: BSD-3-Clause, with bundled FFmpeg libraries and their upstream license notices.
   https://github.com/PyAV-Org/PyAV
 - NumPy: BSD-3-Clause. https://github.com/numpy/numpy
-- filelock: Unlicense. https://github.com/tox-dev/filelock
+- filelock, Unlicense. https://github.com/tox-dev/py-filelock
 - FFmpeg essentials binaries from Gyan: GPLv3 builds, including libx264/libvpx/libass.
   The original license is retained under vendor/ in release builds.
   Build configuration, library versions, and corresponding source/build references:

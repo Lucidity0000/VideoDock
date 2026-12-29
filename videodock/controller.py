@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Signal, Slot
 
-from . import dependencies
+from . import components, dependencies
 from .caption_models import is_ready, model_spec, remove_model, storage_folder
 from .dependencies import resource_directory, subprocess_flags, worker_command
 from .models import ACTIVE, PENDING, DownloadSettings
@@ -29,6 +29,8 @@ class WorkerProcess(QObject):
         environment.insert("PYTHONIOENCODING", "utf-8")
         environment.insert("PYTHONUNBUFFERED", "1")
         environment.insert("VIDEODOCK_RESOURCE_DIR", str(resource_directory()))
+        if components.managed():
+            environment.insert("VIDEODOCK_COMPONENT_MODE", "managed")
         self.process.setProcessEnvironment(environment)
         self.buffer = b""
         self.errors = ""
@@ -137,6 +139,9 @@ class QueueController(QObject):
     message = Signal(str)
     idle = Signal()
     models_changed = Signal()
+    component_requested = Signal(str, str)
+    component_event = Signal(dict)
+    component_finished = Signal(bool)
     notification = Signal(str, str, str)
     completed_run = Signal()
     run_finished = Signal(bool)
@@ -147,8 +152,15 @@ class QueueController(QObject):
         self.active: dict[str, WorkerProcess] = {}
         self.caption_worker: WorkerProcess | None = None
         self.caption_id: str | None = None
+        self._caption_closing = False
+        self.caption_idle_timer = QTimer(self)
+        self.caption_idle_timer.setSingleShot(True)
+        self.caption_idle_timer.setInterval(30_000)
+        self.caption_idle_timer.timeout.connect(self._release_idle_caption_worker)
         self.model_workers: dict[str, WorkerProcess] = {}
         self.model_states: dict[str, dict] = {}
+        self.component_worker: WorkerProcess | None = None
+        self.component_result = None
         self.upload_workers: dict[str, WorkerProcess] = {}
         self.uploads_started = False
         store.recover_uploads()
@@ -425,7 +437,7 @@ class QueueController(QObject):
                                    job["title"], job["error"] or "Job completed")
 
     def _check_completion(self):
-        if (not self.run_jobs or self.active or self.caption_id or self.model_workers
+        if (not self.run_jobs or self.active or self.caption_id or self.model_workers or self.component_worker
                 or self.upload_workers or self.pending_uploads()
                 or self.shutting_down or self.maintenance):
             return
@@ -481,14 +493,15 @@ class QueueController(QObject):
 
     @property
     def busy(self):
-        return bool(self.active or self.caption_worker or self.model_workers or self.upload_workers)
+        return bool(self.active or self.caption_worker or self.model_workers or self.upload_workers or self.component_worker)
 
     def _pump_captions(self):
         self._waiting_models.clear()
         stages = [stage for stage in ("caption", "translation") if self.stage_running(stage)]
-        if self.caption_id or not stages:
+        if self.caption_id or self._caption_closing or self.component_worker or not stages:
             return
-        profiles = {}
+        profiles, runtime_issues = {}, {}
+        active_engines = None
         waiting = []
         selected = None
         root = None
@@ -513,20 +526,26 @@ class QueueController(QObject):
             )
             needs_speech = stage == "caption" and settings.caption_source == "local" and not candidate["cues_path"]
             needs_model = needs_speech or (candidate["status"] == "waiting_model" and candidate["waiting_model_id"])
-            # A shared model folder can contain valid weights even when the
-            # current build has no inference runtime. Leave that job resumable.
-            missing_runtime = needs_model and not dependencies.local_models_available()
-            if needs_model and not missing_runtime and model_id not in self._waiting_models:
-                spec = model_spec(model_id, revision)
-                if not is_ready(root, spec):
-                    self._waiting_models[model_id] = root, spec
-            if missing_runtime or (needs_model and model_id in self._waiting_models):
-                runtime_notice = candidate["error"] == dependencies.LOCAL_MODELS_NOTICE
-                if candidate["status"] != "waiting_model" or runtime_notice != missing_runtime:
+            # The library may have the weights but lack the engine, or vice versa.
+            # Check shared packages once per dispatch, even with hundreds of queued rows.
+            reason = ""
+            if needs_model:
+                choice = model_id, settings.caption_device, settings.cpu_fallback
+                if choice not in runtime_issues:
+                    if active_engines is None and components.managed():
+                        active_engines = components.installed()
+                    runtime_issues[choice] = components.issue(model_id, settings, active=active_engines)
+                reason = runtime_issues[choice]
+                if not reason and model_id not in self._waiting_models:
+                    spec = model_spec(model_id, revision)
+                    if not is_ready(root, spec):
+                        self._waiting_models[model_id] = root, spec
+            if reason or (needs_model and model_id in self._waiting_models):
+                reason = reason or "Waiting for model. Click Download required model."
+                if candidate["status"] != "waiting_model" or candidate["error"] != reason:
                     waiting.append((candidate["id"], {
                         "status": "waiting_model", self.store.stage_status_field(stage): "waiting_model",
-                        "error": dependencies.LOCAL_MODELS_NOTICE if missing_runtime
-                                 else "Waiting for model. Click Download required model.",
+                        "error": reason,
                         "waiting_model_id": model_id,
                     }))
                 continue
@@ -540,6 +559,7 @@ class QueueController(QObject):
             return
         self._waiting_models.clear()
         job = self.store.get(selected)
+        self.caption_idle_timer.stop()
         self.caption_id = selected
         self.run_jobs.add(selected)
         self.notified.discard(selected)
@@ -556,6 +576,13 @@ class QueueController(QObject):
             worker.start()
         self.changed.emit()
 
+    def _release_idle_caption_worker(self):
+        # Keep the loaded model through a batch, then return RAM and VRAM.
+        if not self.caption_id and self.caption_worker and not self._caption_closing:
+            self._caption_closing = True
+            self.caption_idle_timer.stop()
+            self.caption_worker.process.closeWriteChannel()
+
     def _caption_event(self, event):
         job_id = event.get("job_id")
         if event.get("type") == "caption_idle":
@@ -566,8 +593,10 @@ class QueueController(QObject):
             if job_id in self.removing:
                 self.store.remove(job_id)
                 self.removing.discard(job_id)
-            if self.shutting_down and self.caption_worker:
-                self.caption_worker.process.closeWriteChannel()
+            if self.shutting_down:
+                self._release_idle_caption_worker()
+            elif self.caption_worker:
+                self.caption_idle_timer.start()
             self.changed.emit()
             self.pump()
         elif job_id:
@@ -576,6 +605,8 @@ class QueueController(QObject):
             self._event(self.caption_id, event)
 
     def _caption_ended(self, code):
+        self.caption_idle_timer.stop()
+        self._caption_closing = False
         worker = self.caption_worker
         identifier = self.caption_id
         self.caption_worker = None
@@ -584,12 +615,55 @@ class QueueController(QObject):
             self._ended(identifier, code, worker)
         elif worker:
             worker.deleteLater()
+        if self.component_worker:
+            if self.shutting_down or self.component_worker.cancel_requested:
+                self._component_ended(2)
+            else:
+                self.component_worker.start()
         self.changed.emit()
         self.idle.emit()
         self.pump()
 
-    def start_model_download(self, model_id):
-        if not dependencies.local_models_available():
+    def change_component(self, operation, key=None):
+        if self.component_worker or self.caption_id or self.shutting_down or self.maintenance:
+            raise ValueError("Wait for the current caption or component operation to finish.")
+        worker = WorkerProcess({"action": "component_change", "operation": operation, "key": key}, self)
+        worker.event.connect(self._component_event)
+        worker.ended.connect(self._component_ended)
+        self.component_result = None
+        self.component_worker = worker
+        if self.caption_worker:
+            # An idle caption service can still hold DLLs and cached models open.
+            self._release_idle_caption_worker()
+        else:
+            worker.start()
+
+    def _component_event(self, event):
+        if event["type"] in ("component_done", "cancelled", "error"):
+            self.component_result = event
+        self.component_event.emit(event)
+
+    def _component_ended(self, code):
+        worker, self.component_worker = self.component_worker, None
+        if not self.component_result:
+            self._component_event({"type": "cancelled"} if code == 2 or worker.cancel_requested else {
+                "type": "error", "message": worker.errors.strip()[-350:] or "Component operation interrupted."})
+        success = self.component_result["type"] == "component_done" and code == 0
+        worker.deleteLater()
+        self._last_dispatch = None
+        self.models_changed.emit()
+        self.component_finished.emit(success)
+        self.changed.emit()
+        self.idle.emit()
+        self.pump()
+
+    def start_model_download(self, model_id, settings=None):
+        if components.managed():
+            key = components.missing(model_spec(model_id), settings)
+            if key:
+                self.component_requested.emit(model_id, key)
+                return
+        elif not dependencies.local_models_available():
             self.message.emit(dependencies.LOCAL_MODELS_NOTICE)
             return
         if model_id in self.model_workers:
@@ -878,8 +952,9 @@ class QueueController(QObject):
         self.changed.emit()
 
     def reexport(self, job, cues):
-        if self.caption_id:
+        if self.caption_id or self.component_worker or self._caption_closing:
             raise ValueError("Wait for the active caption job to finish before re-exporting.")
+        self.caption_idle_timer.stop()
         self.caption_id = job["id"]
         self.store.update(job["id"], stage="caption", status="exporting", caption_status="exporting", error="")
         request = {
@@ -899,6 +974,7 @@ class QueueController(QObject):
 
     def shutdown(self):
         self.shutting_down = True
+        self.caption_idle_timer.stop()
         self.timer.stop()
         self.running = False
         for worker in list(self.active.values()):
@@ -907,6 +983,8 @@ class QueueController(QObject):
             if self.caption_id:
                 self.caption_worker.cancel()
             self.caption_worker.process.closeWriteChannel()
+        if self.component_worker:
+            self.component_worker.cancel()
         for worker in list(self.model_workers.values()):
             worker.cancel()
         for worker in list(self.upload_workers.values()):

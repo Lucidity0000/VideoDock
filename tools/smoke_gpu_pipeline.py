@@ -18,27 +18,39 @@ sys.path.insert(0, str(ROOT))
 
 
 def main():
-    from videodock.dependencies import subprocess_flags
+    from videodock import __version__
+    from videodock.dependencies import packaged_worker_command, subprocess_flags
     from videodock.models import DownloadSettings
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--packaged", action="store_true")
     parser.add_argument("--align", action="store_true")
     parser.add_argument("--without-toolkit", action="store_true", help="Keep only Windows directories on the child PATH")
+    parser.add_argument("--engine-data", type=Path, help="Isolated test profile with the required engines")
+    parser.add_argument("--models", type=Path, default=ROOT / ".test-artifacts/model-resources/source/models")
+    parser.add_argument("--translator", choices=("index-translate-2b-q4-k-m", "index-translate-9b-q4-k-m"),
+                        default="index-translate-9b-q4-k-m")
+    parser.add_argument("--app-dir", type=Path)
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    args.packaged = args.packaged or args.app_dir is not None
     mode = "packaged" if args.packaged else "source"
     folder = ROOT / ".test-artifacts/gpu" / (mode + ("-aligned-pipeline" if args.align else "-pipeline")
                                             + ("-without-toolkit" if args.without_toolkit else ""))
-    folder.mkdir(parents=True, exist_ok=True)
-    resource = ROOT / "dist/VideoDock-0.4.0/_internal" if args.packaged else ROOT
+    if args.output:
+        folder = args.output.resolve()
+    folder.mkdir(parents=True, exist_ok=args.output is None)
+    resource = ROOT / f"dist/VideoDock-{__version__}/_internal" if args.packaged else ROOT
+    if args.app_dir:
+        resource = args.app_dir.resolve() / "_internal"
     command = (
-        [str(resource / "vendor/VideoDockWorker.exe")]
+        packaged_worker_command(resource)
         if args.packaged
         else [sys.executable, "-m", "videodock.worker"]
     )
     environment = {
         **os.environ,
-        "VIDEODOCK_DATA_DIR": str(folder / "data"),
+        "VIDEODOCK_DATA_DIR": str(args.engine_data.resolve() if args.engine_data else folder / "data"),
         "VIDEODOCK_RESOURCE_DIR": str(resource),
         "PYTHONIOENCODING": "utf-8",
         "PYTHONUNBUFFERED": "1",
@@ -58,7 +70,7 @@ def main():
         cpu_fallback=False,
         alignment_model="qwen3-forcedaligner-0.6b-full" if args.align else "",
         translate=True,
-        translation_model="index-translate-9b-q4-k-m",
+        translation_model=args.translator,
         target_languages=("zh-Hant", "ja"),
         default_language="zh-Hant",
         track_order=("en", "zh-Hant", "ja"),
@@ -71,7 +83,7 @@ def main():
         "media_path": str(source),
         "destination": str(folder),
         "url": source.as_uri(),
-        "model_folder": str(ROOT / ".test-artifacts/model-resources/source/models"),
+        "model_folder": str(args.models.resolve()),
     }
     process = subprocess.Popen(
         command,
@@ -111,11 +123,11 @@ def main():
             process.stdin.flush()
             deadline = time.monotonic() + 600
             while time.monotonic() < deadline:
-                event = inbox.get(timeout=60)
+                event = inbox.get(timeout=180)
                 assert event is not None, "Persistent worker exited"
                 events.append(event)
                 print(json.dumps(event, ensure_ascii=True), flush=True)
-                assert event["type"] not in {"failed", "waiting_model", "error"}, event
+                assert event["type"] not in {"failed", "waiting_model", "caption_waiting", "error"}, event
                 if event["type"] == "completed":
                     completed = event
                     if not index:

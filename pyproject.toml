@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "videodock"
-version = "0.7.0"
+version = "0.8.0"
 description = "A Windows desktop queue for video and audio downloads, offline captions and subtitle translation"
 readme = "README.md"
 license = {file = "LICENSE"}
@@ -14,6 +14,11 @@ dependencies = [
     "yt-dlp[default]>=2026.3.17",
     "filelock>=3.20,<4",
     "opencc-python-reimplemented==0.1.7",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.11", "pyinstaller>=6.12"]
+speech = [
     "faster-whisper==1.2.1",
     "av==16.0.1",
     "ctranslate2==4.8.2",
@@ -30,9 +35,6 @@ Repository = "https://github.com/Lucidity0000/VideoDock"
 Documentation = "https://github.com/Lucidity0000/VideoDock/blob/main/docs/guide.md"
 Changelog = "https://github.com/Lucidity0000/VideoDock/blob/main/CHANGELOG.md"
 
-[project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.11", "pyinstaller>=6.12"]
-
 [project.gui-scripts]
 videodock = "videodock.app:main"
 
@@ -43,7 +45,7 @@ videodock-cli = "videodock.cli:main"
 include = ["videodock*"]
 
 [tool.setuptools.package-data]
-videodock = ["model_catalog.json", "assets/*.svg", "locales/*.json"]
+videodock = ["model_catalog.json", "component_catalog.json", "assets/*.svg", "locales/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -80,6 +80,9 @@ def transcribe_segments(engine, source, work, root, settings, cancel, emit, dura
             fallback = replace(settings, caption_model=used, model_revision=settings.fallback_revision,
                                fallback_model="", fallback_revision="")
             fallback.validate()
+            from .caption_pipeline import require_runtime
+
+            require_runtime(used, fallback)
             emit({"type": "segment_fallback", "message":
                   f"{start:.3f}–{end:.3f}s: {settings.caption_model} failed: {exc}. Trying {used}."})
             try:

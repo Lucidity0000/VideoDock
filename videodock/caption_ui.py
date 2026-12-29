@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import dependencies
+from . import components, dependencies
 from .caption_models import catalog, is_ready, model_path, model_spec, storage_folder
 from .captions import validate_cues
 from .i18n import texts, tr
@@ -58,8 +58,15 @@ class ModelLibrary(QWidget):
         choose = decorate(QPushButton(tr("Choose folder…")), "folder")
         choose.clicked.connect(self.choose_folder)
         folder.addWidget(choose)
+        if components.managed():
+            self.components_button = decorate(QPushButton(tr("Components…")), "models", LILAC)
+            self.components_button.setObjectName("secondary")
+            self.components_button.clicked.connect(self.open_components)
+            folder.addWidget(self.components_button)
         layout.addLayout(folder)
-        note = QLabel(tr("Downloads are verified and run locally. Sizes show storage space. Select Use to apply a model to new jobs."
+        note = QLabel(tr("Set up an engine once, then download the models you need. Sizes below are for model files."
+                         if components.managed() else
+                         "Downloads are verified and run locally. Sizes show storage space. Select Use to apply a model to new jobs."
                          if dependencies.local_models_available() else
                          "Lightweight setup. Run setup.ps1 or use the full build to run speech and translation models."))
         note.setWordWrap(True)
@@ -150,6 +157,13 @@ class ModelLibrary(QWidget):
         self.ready = True
         self.refresh()
 
+    def open_components(self):
+        from .component_ui import ComponentDialog
+
+        dialog = ComponentDialog(self.controller, self)
+        dialog.exec()
+        dialog.deleteLater()
+
     def _check_usage(self):
         if self._caption_id != self.controller.caption_id:
             self.refresh()
@@ -158,12 +172,15 @@ class ModelLibrary(QWidget):
         self._caption_id = self.controller.caption_id
         in_use_models = self.controller.models_in_use()
         root = storage_folder(self.store)
-        available = dependencies.local_models_available()
+        managed = components.managed()
+        available = managed or dependencies.local_models_available()
+        active = components.installed() if managed else ()
         for spec in catalog():
             key = spec["id"]
             state, bar, download, repair, cancel, use, remove, open_folder = self.controls[key]
             installed = is_ready(root, spec)
             busy = key in self.controller.model_workers
+            missing = components.missing(spec, active=active) if managed else ""
             in_use = key in in_use_models
             progress = self.controller.model_states.get(key, {})
             text = model_state(root, spec, self.controller.model_workers, self.controller.model_states,
@@ -171,8 +188,10 @@ class ModelLibrary(QWidget):
             state.setText(
                 tr(text) + (f"\n{progress['message']}" if progress.get("message") else "")
             )
+            if missing and not busy:
+                state.setText(tr("{0}  ·  Needs {1}", tr(text), tr(components.TITLES[components.VARIANTS[missing]])))
             state.setToolTip(tr('Installed revision: {0}\nStorage: {1}', spec['revision'] if installed else '—', model_path(root, spec)))
-            ready = installed and not busy
+            ready = installed and not busy and not missing
             if state.property("ready") != ready:
                 state.setProperty("ready", ready)
                 state.style().unpolish(state)
@@ -184,7 +203,9 @@ class ModelLibrary(QWidget):
             download.setText(
                 tr("Downloading…" if busy else "Resume download" if text == "Retry / resume" else "Download")
             )
-            download.setEnabled(available and not installed and not busy and not in_use)
+            if missing and not busy:
+                download.setText(tr("Set up…"))
+            download.setEnabled(available and (not installed or bool(missing)) and not busy and not in_use)
             repair.setEnabled(available and not busy and not in_use)
             cancel.setEnabled(busy)
             use.setEnabled(available and ready and not spec.get("download_only", False))
@@ -194,15 +215,15 @@ class ModelLibrary(QWidget):
             open_folder.setEnabled(installed and not busy)
             has_files = installed or (root / key).exists() or (root / ".staging" / key).exists()
             remove.setEnabled(has_files and not busy and not in_use)
-            download.setVisible(not installed and not busy)
+            download.setVisible((not installed or bool(missing)) and not busy)
             cancel.setVisible(busy)
-            repair.setVisible(has_files and not busy and text != "Retry / resume")
-            open_folder.setVisible(ready)
+            repair.setVisible(has_files and not busy and not missing and text != "Retry / resume")
+            open_folder.setVisible(installed and not busy)
             remove.setVisible(has_files and not busy)
             use.setVisible(ready)
 
     def select_model(self, key):
-        if not dependencies.local_models_available() or not is_ready(storage_folder(self.store), model_spec(key)):
+        if components.issue(key) or not is_ready(storage_folder(self.store), model_spec(key)):
             return
         self.use_model(key)
 

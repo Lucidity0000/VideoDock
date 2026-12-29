@@ -160,6 +160,28 @@ Run `.\.venv\Scripts\python.exe -m videodock cli --help` from a checkout, `.\vid
 
 The CLI shares the app’s settings, queue and instance lock. Close the GUI or pass `--data-dir <isolated-folder>` before the command. Use `--json` before the command for structured results and JSON-lines progress.
 
+### Manage local engines
+
+Run `components list` to see each engine’s name, status and remaining download size. From source, replace `.\videodock-cli.exe` with `.\.venv\Scripts\python.exe -m videodock cli`. See [local engines](captions.md#local-engines) for the model mapping.
+
+```powershell
+.\videodock-cli.exe components list
+.\videodock-cli.exe components install cpu
+.\videodock-cli.exe components verify cpu
+.\videodock-cli.exe components repair cpu
+```
+
+For an offline machine, use `components fetch` on a connected computer and transfer the resulting folder. Use the same VideoDock version at both ends. The install checks each archive against the bundled size and SHA-256 pins. Model weights are separate. Select a model folder containing previously verified weights to use them offline.
+
+```powershell
+.\videodock-cli.exe components fetch cpu "D:\Offline\VideoDock"
+.\videodock-cli.exe components install cpu --source "D:\Offline\VideoDock"
+```
+
+Use `components remove cpu` to remove the selected engine and `components clean` to clear unneeded packages and partial engine downloads. These operations preserve model files.
+
+### Queue examples
+
 Replace `VIDEO_ID` and `PLAYLIST_ID` with sources you have permission to use and choose an existing local drive. The following commands show independent examples.
 
 ```powershell
@@ -182,7 +204,7 @@ Replace `VIDEO_ID` and `PLAYLIST_ID` with sources you have permission to use and
 | 0 | Success |
 | 1 | Failed or partial processing or uploads |
 | 2 | Invalid input or configuration |
-| 3 | Pending work is blocked, for example by a hold or missing model. Models require an explicit download. |
+| 3 | A hold, missing engine or missing model can block pending work. Engines and models require an explicit installation. |
 | 130 | Interrupted |
 
 ## Persistence and recovery
@@ -210,9 +232,9 @@ Windows builds include FFmpeg, ffprobe, Deno, and the official yt-dlp executable
 
 | Symptom | What to check |
 | --- | --- |
-| The launcher asks for setup | In the project folder, run one of the [setup commands](../README.md#run-on-windows). For a specific interpreter, use `.\setup.ps1 -Lightweight -Python "C:\Path\To\python.exe"`. |
+| The launcher asks for setup | In the project folder, run one of the [setup commands](../README.md#run-on-windows). For a specific interpreter, use `.\setup.ps1 -Python "C:\Path\To\python.exe"`. |
 | A tool is missing | Run `.\.venv\Scripts\python.exe -m videodock --diagnose` to print detected locations. Close the app and run setup for your profile to restore the pinned tools. |
 | A job stays queued | Check the selected stage, individual holds, schedules, retry time and **Job timeline…**. Review [queue controls](#queue-controls). |
-| A model job waits in Lightweight | Close Lightweight. In Full, install the required model under **Models** and start the relevant queue. Existing media and completed tracks carry over. |
+| A job waits for a model | Select the job and click **Download required model**. Install the [engine](captions.md#local-engines) if prompted, then start the stage if paused. Existing media and completed tracks carry over. |
 | The CLI says another instance is running | Exit VideoDock, including its tray icon, or use `--data-dir` before the CLI command to work with a separate database. |
 | Drive refuses a folder | Leave the folder ID empty to let VideoDock create a folder it can access. Check [Drive setup](#google-drive-destination-or-backup) before retrying. |

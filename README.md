@@ -2,7 +2,7 @@
 
 Preview a playlist, pick the videos you want, and save them as MP4, WebM, MP3 or M4A. VideoDock keeps your queue on disk so you can close the app and resume later. Use creator captions, transcribe your own recordings offline, or translate subtitles into several languages.
 
-**Windows x64** · **0.7.0** · English and 繁體中文 · [What's new](CHANGELOG.md) · [User guide](docs/guide.md) · [Build and test](docs/development.md)
+**Windows x64** · **0.8.0** · English and 繁體中文 · [What's new](CHANGELOG.md) · [User guide](docs/guide.md) · [Build and test](docs/development.md)
 
 ![VideoDock Downloads page with a sample playlist, selected entries and an active download](docs/downloads.png)
 
@@ -15,20 +15,24 @@ git clone https://github.com/Lucidity0000/VideoDock.git
 Set-Location VideoDock
 ```
 
-Choose one setup command. **Lightweight** is the smaller starting point for downloading media.
-
-| Profile | Run once | Features |
-| --- | --- | --- |
-| Lightweight | `.\setup.ps1 -Lightweight` | Video and audio, creator captions, saved lists, Library, queue, CLI and optional Google Drive uploads |
-| Full | `.\setup.ps1` | Everything above plus offline transcription, word alignment and translation. Choose model downloads under **Models**. |
-
-Start VideoDock from the project folder each time.
+Run setup once, then start the desktop.
 
 ```powershell
+.\setup.ps1
 .\start.ps1
 ```
 
-Setup needs internet access. It creates a project-local `.venv` and installs verified media tools under `vendor\`. If Python is missing from PATH, pass `-Python` followed by the full path to `python.exe`. To add local models later, close VideoDock and run `.\setup.ps1`. Your saved queue and settings carry over.
+Setup requires internet access. It creates a project-local `.venv` and puts verified media tools in `vendor\`. Use `.\setup.ps1 -Python "C:\Path\To\python.exe"` to select the interpreter. After setup, launch with `.\start.ps1`.
+
+## One app, optional engines
+
+The core handles video and audio, creator captions, subtitle imports and exports, saved lists, the library, queue, CLI and optional Drive uploads. It includes no AI models. The [Windows build](docs/development.md#windows-builds) is self-contained, including its Python runtime.
+
+1. For local transcription or translation, open **Models** and choose **Set up…** on a model. Start with **Whisper Base** on CPU for speech.
+2. Check the engine and model sizes. Select **CPU** or **NVIDIA**, then click **Install**. Uncheck the model if you only need the engine.
+3. Choose **Use** to apply a downloaded model. **Models → Components** lets you switch devices, verify, repair or remove engines independently of your model files.
+
+Moving from 0.7.0? Keep the same data directory and model folder. The queue, settings and completed files carry over. Install just the engines your existing models need. See [engine sizes and offline use](docs/captions.md#local-engines).
 
 This repository contains the source. For local portable folders and installer builds, see [Windows builds](docs/development.md#windows-builds) and [distribution notes](DISTRIBUTION.md).
 

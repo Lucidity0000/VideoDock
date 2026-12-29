@@ -191,7 +191,9 @@ class CaptionEngine:
         self.release_speech()
         path = verify_model(root, spec, cancel)
         check_cancel(cancel)
-        device = settings.caption_device
+        from .components import execution_device
+
+        device = execution_device(spec, settings, emit)
         if device == "cuda":
             import ctranslate2
 

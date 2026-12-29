@@ -26,6 +26,7 @@ def main():
     parser.add_argument("--output", type=Path, help="New test folder, reusing the existing cached fixtures")
     parser.add_argument("--offline", action="store_true", help="Require cached speech and model fixtures")
     parser.add_argument("--cpu-only", action="store_true", help="Keep all test requests on the CPU")
+    parser.add_argument("--engine-data", type=Path, help="Test profile with the CPU or NVIDIA speech engine installed")
     args = parser.parse_args()
     args.packaged = args.packaged or args.app_dir is not None
     if args.offline and args.download:
@@ -38,12 +39,14 @@ def main():
     if args.app_dir:
         os.environ["VIDEODOCK_RESOURCE_DIR"] = str(args.app_dir.resolve() / "_internal")
     os.environ["VIDEODOCK_DATA_DIR"] = str(output / ("packaged-data" if args.packaged else "source-data"))
+    if args.engine_data:
+        os.environ.update(VIDEODOCK_DATA_DIR=str(args.engine_data.resolve()), VIDEODOCK_COMPONENT_MODE="managed")
     from PySide6.QtWidgets import QApplication
 
     from videodock import __version__
     from videodock.caption_models import is_ready, model_spec
     from videodock.controller import QueueController
-    from videodock.dependencies import find_binary, subprocess_flags
+    from videodock.dependencies import find_binary, packaged_worker_command, subprocess_flags
     from videodock.models import DownloadSettings
     from videodock.store import Store
 
@@ -165,7 +168,7 @@ def main():
     if args.packaged:
         folder = args.app_dir.resolve() if args.app_dir else ROOT / "dist" / f"VideoDock-{__version__}"
         resource = folder / "_internal"
-        worker = resource / "vendor" / "VideoDockWorker.exe"
+        worker = packaged_worker_command(resource)
         env = os.environ.copy()
         env["VIDEODOCK_RESOURCE_DIR"] = str(resource)
         devices = ["cpu", "cpu"] if args.cpu_only else ["cpu", "cuda"]
@@ -183,7 +186,7 @@ def main():
         ]
         started = time.monotonic()
         result = subprocess.run(
-            [str(worker)],
+            worker,
             input="".join(json.dumps(request) + "\n" for request in requests),
             capture_output=True,
             text=True,
@@ -205,7 +208,7 @@ def main():
         print("Packaged caption worker and persistent session passed.", flush=True)
         import videodock.controller as controller_module
 
-        controller_module.worker_command = lambda: [str(worker)]
+        controller_module.worker_command = lambda: worker
         os.environ["VIDEODOCK_RESOURCE_DIR"] = str(resource)
         store.queue_captions([str(media), str(audio_media)], settings, str(output / "packaged-queue"))
         identifiers = [row["id"] for row in store.jobs()[-2:]]

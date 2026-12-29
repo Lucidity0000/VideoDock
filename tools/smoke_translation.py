@@ -27,6 +27,7 @@ def main():
     parser.add_argument("--app-dir", type=Path, help="Use the worker inside this portable build")
     parser.add_argument("--output", type=Path, help="New isolated output directory")
     parser.add_argument("--cpu-only", action="store_true", help="Keep all test requests on the CPU")
+    parser.add_argument("--engine-data", type=Path, help="Test profile with the CPU or NVIDIA speech engine installed")
     args = parser.parse_args()
     args.packaged = args.packaged or args.app_dir is not None
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -36,12 +37,14 @@ def main():
     os.environ["VIDEODOCK_DATA_DIR"] = str(output / "data")
     if args.app_dir:
         os.environ["VIDEODOCK_RESOURCE_DIR"] = str(args.app_dir.resolve() / "_internal")
+    if args.engine_data:
+        os.environ.update(VIDEODOCK_DATA_DIR=str(args.engine_data.resolve()), VIDEODOCK_COMPONENT_MODE="managed")
     from PySide6.QtWidgets import QApplication
 
     from videodock.caption_models import is_ready, model_spec
     from videodock.captions import CaptionEngine
     from videodock.controller import QueueController
-    from videodock.dependencies import find_binary, subprocess_flags
+    from videodock.dependencies import find_binary, packaged_worker_command, subprocess_flags
     from videodock.media import probe
     from videodock.models import DownloadSettings
     from videodock.store import Store
@@ -117,9 +120,8 @@ def main():
 
         folder = args.app_dir.resolve() if args.app_dir else ROOT / "dist" / f"VideoDock-{__version__}"
         os.environ["VIDEODOCK_RESOURCE_DIR"] = str(folder / "_internal")
-        executable = folder / "_internal" / "vendor" / "VideoDockWorker.exe"
         proc = subprocess.Popen(
-            [str(executable)],
+            packaged_worker_command(folder / "_internal"),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

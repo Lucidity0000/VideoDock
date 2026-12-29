@@ -18,6 +18,7 @@ import wave
 from pathlib import Path
 from urllib.request import ProxyHandler, Request, build_opener
 
+from . import component_runtime, components
 from .dependencies import data_directory, resource_directory, subprocess_flags
 from .languages import NAMES
 from .memory_policy import cuda_free_mb, llama_placement, tensor_memory
@@ -288,7 +289,7 @@ class GGSpeechRuntime:
     def __init__(self, spec, path, device, cancel, options=None):
         self.dll_dirs = []
         self.cuda_dlls = []
-        if os.name == "nt":
+        if os.name == "nt" and not components.managed():
             folder = resource_directory() / "vendor/cuda12"
             if folder.is_dir():
                 self.dll_dirs.append(os.add_dll_directory(str(folder)))
@@ -333,7 +334,8 @@ class GGTranslationRuntime:
         if options.get("vram_budget_mb") and device == "cuda":
             free_mb = cuda_free_mb()
         device, placement = llama_placement(device, options, free_mb)
-        binary = resource_directory() / "vendor/llama/llama-server.exe"
+        binary = (component_runtime.llama_server() if components.managed()
+                  else resource_directory() / "vendor/llama/llama-server.exe")
         if not binary.is_file():
             raise ValueError("Bundled llama.cpp runtime is missing. Reinstall VideoDock.")
         with socket.socket() as listener:
@@ -496,6 +498,8 @@ def main():
                         value = {"memory_controls": True, "protocol": 2}
                     elif request["action"] == "load":
                         spec, path, device = request["spec"], Path(request["path"]), request["device"]
+                        if components.managed():
+                            component_runtime.activate(components.family_for(spec))
                         cls = (
                             (GGSpeechRuntime if spec["task"] == "speech" else GGTranslationRuntime)
                             if spec.get("format") == "GGUF"

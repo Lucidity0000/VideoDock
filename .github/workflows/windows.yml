@@ -39,8 +39,6 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r requirements-dev.txt
-      - name: Prepare dedicated inference environment
-        run: python tools/setup_inference.py
       - run: .\packaging\build.ps1 -Python python
       - run: python tools/smoke_packaged.py
       # Complete DISTRIBUTION.md before uploading bundled binaries anywhere.

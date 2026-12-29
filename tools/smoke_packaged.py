@@ -55,9 +55,19 @@ def main():
     environment["VIDEODOCK_RESOURCE_DIR"] = report["resources"]
     vendor = Path(report["resources"]) / "vendor"
     assert vendor.parent == gui.parent / "_internal"
-    lightweight = (vendor.parent / "LIGHTWEIGHT.txt").is_file()
-    assert report["model_download_enabled"] == (not lightweight)
-    assert Path(report["worker"][0]).resolve() == vendor / "VideoDockWorker.exe"
+    assert report["model_download_enabled"] and (output / "components.png").is_file()
+    host = vendor.parent / "python.exe"
+    assert report["worker"] == [str(host), "-I", "-B", "-X", "utf8", "-m", "videodock.worker"]
+    assert not any((vendor / name).exists() for name in ("inference", "cuda12", "llama"))
+    assert not (vendor.parent / "LIGHTWEIGHT.txt").exists()
+    isolated = subprocess.run(
+        [str(host), "-I", "-B", "-c", "import sys, ssl, importlib.util as u; "
+         "assert ssl.create_default_context().check_hostname; "
+         "assert sys.flags.isolated and 'site' not in sys.modules; "
+         "assert all(u.find_spec(m) is None for m in ('torch', 'faster_whisper', 'numpy', 'pip')) and 'PySide6' not in sys.modules"],
+        cwd=output, env=environment, capture_output=True, timeout=30,
+    )
+    assert isolated.returncode == 0, isolated.stderr
     cli = gui.with_name("videodock-cli.exe")
     if cli.is_file():
         result = subprocess.run([str(cli), "--json", "jobs"], env=environment, capture_output=True,
@@ -178,8 +188,8 @@ def main():
         assert sidecar, (messages, captions.stderr)
         assert "Original caption 測試" in Path(sidecar["caption_paths"][0]).read_text(encoding="utf-8")
         print("Packaged creator captions passed with an empty model directory.")
-        if lightweight:
-            local_job = {**caption_job, "id": "needs-full",
+        if host.is_file():
+            local_job = {**caption_job, "id": "needs-engine",
                          "settings": {"caption_mode": "sidecar", "caption_source": "local"}}
             result = subprocess.run(
                 report["worker"],
@@ -189,9 +199,9 @@ def main():
             )
             events = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
             waiting = next(event for event in events if event["type"] == "caption_waiting")
-            assert waiting["model_id"] == "small" and "full build" in waiting["message"]
+            assert waiting["model_id"] == "small" and "Components" in waiting["message"]
             assert all(event["type"] != "error" for event in events)
-            print("Lightweight deferred local inference without requesting model files.")
+            print("Core deferred local inference without requesting model files.")
         if cli.is_file():
             # Test a complete run from the installed CLI, including its own
             # resource discovery, child process and persistence across launches.
@@ -206,6 +216,9 @@ def main():
                 assert value.returncode == 0, (value.stderr, value.stdout)
                 return [json.loads(line) for line in value.stdout.splitlines() if line]
 
+            engines = invoke("components", "list")[0]
+            assert len(engines) == 8 and not any(row["installed"] for row in engines)
+            assert 0 < engines[0]["download_bytes"] < 100 * 2**20
             destination = output / "轉檔測試"
             arguments = (f"http://127.0.0.1:{server.server_port}/index.html",
                          "--destination", str(destination), "--format", "mp3")

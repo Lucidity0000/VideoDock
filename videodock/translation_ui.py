@@ -386,4 +386,5 @@ class TranslationPanel(QWidget):
         if self.model_root is not None:
             refresh_selector(self.model, self.model_root, self.model_workers, self.model_states)
             refresh_download(self.model, self.model_status, self.download_button,
-                             self.model_root, self.model_workers, self.model_states, translation=True)
+                             self.model_root, self.model_workers, self.model_states, translation=True,
+                             settings=getattr(self, "engine_settings", None))

@@ -17,6 +17,20 @@ def parser():
     result.add_argument("--data-dir", type=Path, help="Separate app data directory (also VIDEODOCK_DATA_DIR)")
     result.add_argument("--json", action="store_true", help="Machine-readable JSON / JSON-lines progress")
     commands = result.add_subparsers(dest="command", required=True)
+    from .components import VARIANTS
+
+    components = commands.add_parser("components", help="Manage optional local engines without changing model files")
+    actions = components.add_subparsers(dest="action", required=True)
+    actions.add_parser("list", help="Show status and download sizes")
+    actions.add_parser("clean", help="Clear unused packages and interrupted downloads")
+    fetch = actions.add_parser("fetch", help="Download verified archives for offline installation")
+    fetch.add_argument("key", choices=tuple(VARIANTS))
+    fetch.add_argument("folder", type=Path)
+    for name in ("install", "verify", "repair", "remove"):
+        operation = actions.add_parser(name)
+        operation.add_argument("key", choices=tuple(VARIANTS))
+        if name in ("install", "repair"):
+            operation.add_argument("--source", type=Path, help="Read pinned archives from this folder offline")
     preview = commands.add_parser("preview", help="Fetch video/playlist entries without queueing")
     preview.add_argument("urls", nargs="+")
     for name in ("add", "download"):
@@ -147,6 +161,56 @@ def run_queue(store, stage, application, machine=False):
                or any(u["state"] == "failed" for u in store.uploads()))
 
 
+def manage_components(args):
+    from . import components
+    from .component_install import change, fetch_archives
+    from .processes import Cancelled
+
+    if not components.managed():
+        raise ValueError("Use the modular Windows x64 app or run setup.ps1 with Python 3.12.")
+    if args.action == "list":
+        rows = components.describe()
+        if args.json:
+            output(rows, True)
+        else:
+            print(f"{'Component':20} {'State':14} {'Download':>11}   Engine")
+            for row in rows:
+                state = "Installed" if row["installed"] else "Available"
+                print(f"{row['id']:20} {state:14} {row['download_bytes'] / 2**20:7.1f} MiB   {row['title']}")
+            print(f"Installed engines  {components.storage_usage() / 2**20:,.1f} MiB")
+            print(f"Folder  {components.storage()}")
+        return 0
+    cancel = threading.Event()
+    last = None
+
+    def event(data):
+        nonlocal last
+        if args.json:
+            output(data, True)
+        elif data["type"] == "component_progress":
+            percent = int(100 * data["bytes"] / data["total"])
+            if (percent, data["package"]) != last:
+                last = percent, data["package"]
+                print(f"{percent:3}%  {data['package']}", flush=True)
+        elif data["type"] == "component_check":
+            print("Checking engine startup…", flush=True)
+        elif data["type"] == "component_done":
+            print(f"Completed {data['action']} {data['key'] or ''}".rstrip())
+
+    previous = signal.signal(signal.SIGINT, lambda *_: cancel.set())
+    try:
+        if args.action == "fetch":
+            fetch_archives(args.key, args.folder, cancel, event)
+        else:
+            change(args.action, getattr(args, "key", None), cancel, event, source=getattr(args, "source", None))
+    except Cancelled:
+        output({"type": "cancelled"} if args.json else "Cancelled. Install again to resume.", args.json)
+        return 130
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    return 0
+
+
 def main(argv=None):
     args = parser().parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
@@ -155,6 +219,8 @@ def main(argv=None):
     if args.data_dir:
         os.environ["VIDEODOCK_DATA_DIR"] = str(args.data_dir.resolve())
     try:
+        if args.command == "components" and args.action == "list":
+            return manage_components(args)
         if args.command == "preview":
             entries, errors = inspect(args.urls, args.json)
             output(entries, args.json)
@@ -173,6 +239,11 @@ def main(argv=None):
         lock.setStaleLockTime(0)
         if not lock.tryLock(100):
             raise ValueError("VideoDock is using this data directory. Close it or choose --data-dir.")
+        if args.command == "components":
+            try:
+                return manage_components(args)
+            finally:
+                lock.unlock()
         store = Store(root / "videodock.sqlite3")
         try:
             if args.command in {"add", "download"}:

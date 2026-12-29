@@ -24,7 +24,10 @@ def data_directory() -> Path:
 def resource_directory() -> Path:
     if os.environ.get("VIDEODOCK_RESOURCE_DIR"):
         return Path(os.environ["VIDEODOCK_RESOURCE_DIR"]).resolve()
-    return Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    if root.name == "worker-runtime" and (root.parent.parent / "python._pth").is_file():
+        return root.parent.parent
+    return root
 
 
 def find_binary(name: str) -> str | None:
@@ -73,19 +76,31 @@ def engine_command() -> list[str]:
     return [sys.executable, "-m", "yt_dlp"]
 
 
+def packaged_worker_command(resources: Path, module="videodock.worker") -> list[str]:
+    from .components import bundled_python
+
+    host = bundled_python(resources)
+    if host.is_file():
+        return [str(host), "-I", "-B", "-X", "utf8", "-m", module]
+    suffix = ".exe" if sys.platform == "win32" else ""
+    return [str(resources / "vendor" / ("VideoDockWorker" + suffix))]
+
+
 def worker_command() -> list[str]:
     if getattr(sys, "frozen", False):
-        suffix = ".exe" if sys.platform == "win32" else ""
-        return [str(resource_directory() / "vendor" / ("VideoDockWorker" + suffix))]
+        return packaged_worker_command(resource_directory())
     return [sys.executable, "-m", "videodock.worker"]
 
 
 LOCAL_MODELS_NOTICE = "Run setup.ps1 or use the full build to enable local speech recognition and translation."
 
 
-@lru_cache(maxsize=1)
 def local_models_available() -> bool:
     """Check the installation profile without importing any native inference libraries."""
+    from . import components
+
+    if components.managed():
+        return bool(components.installed())
     if getattr(sys, "frozen", False):
         return not (resource_directory() / "LIGHTWEIGHT.txt").is_file()
     return all(find_spec(name) is not None for name in ("faster_whisper", "ctranslate2", "sentencepiece"))
@@ -94,11 +109,16 @@ def local_models_available() -> bool:
 def dependency_report() -> dict[str, str]:
     result = {}
     # A packaged GUI keeps ML libraries in its console worker to avoid Qt DLL conflicts.
-    if not local_models_available():
+    from . import components
+
+    if components.managed():
+        active = components.installed()
+        result["Local captions"] = ", ".join(components.title(k) for k in sorted(active)) or "Optional · Models → Components"
+    elif not local_models_available():
         result["Local captions"] = "Optional. Run setup.ps1 or use the full build for local speech and translation."
     elif getattr(sys, "frozen", False):
         result["Local captions"] = (
-            "Bundled faster-whisper / CTranslate2 / Silero VAD (CPU INT8; optional NVIDIA CUDA 12 + cuDNN 9)"
+            "Bundled faster-whisper / CTranslate2 / Silero VAD (CPU INT8, optional NVIDIA CUDA 12)"
         )
     else:
         try:

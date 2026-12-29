@@ -17,6 +17,7 @@ def main() -> int:
         "--diagnose", action="store_true", help="Print dependency checks without starting the GUI"
     )
     parser.add_argument("--smoke-test", help=argparse.SUPPRESS)
+    parser.add_argument("--idle-test", help=argparse.SUPPRESS)
     arguments = parser.parse_args()
     if arguments.diagnose:
         from .dependencies import dependency_report
@@ -48,7 +49,24 @@ def main() -> int:
     try:
         window = MainWindow(store)
         window.show()
-        if arguments.smoke_test:
+        if arguments.idle_test:
+            from PySide6.QtCore import QTimer
+
+            from .process_resources import process_snapshot
+
+            def sample_idle():
+                import json
+                import os
+                from pathlib import Path
+
+                loaded = {"torch", "tensorflow", "numpy", "faster_whisper", "ctranslate2", "onnxruntime"}
+                sample = process_snapshot()[os.getpid()]
+                sample["ai_imports"] = sorted(loaded.intersection(sys.modules))
+                Path(arguments.idle_test).write_text(json.dumps(sample), encoding="utf-8")
+                window.close()
+
+            QTimer.singleShot(4000, sample_idle)
+        elif arguments.smoke_test:
             import json
             from pathlib import Path
 
@@ -88,6 +106,17 @@ def main() -> int:
                     application.processEvents()
                     window.grab().save(str(folder / f"models-{index}.png"))
                     model_tabs.append(manager.tabs.tabText(index))
+                from . import components
+
+                if components.managed():
+                    from .component_ui import ComponentDialog
+
+                    dialog = ComponentDialog(window.controller, window)
+                    dialog.show()
+                    application.processEvents()
+                    assert len(dialog.rows) == 4 and dialog.scroll.horizontalScrollBar().maximum() == 0
+                    dialog.grab().save(str(folder / "components.png"))
+                    dialog.close()
                 use_enabled = {key: controls[5].isEnabled() for key, controls in manager.controls.items()}
                 selections = []
                 for key in ("index-translate-9b-q4-k-m", "qwen3-asr-1.7b-q4-k-m"):

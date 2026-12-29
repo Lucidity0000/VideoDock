@@ -86,7 +86,9 @@ class TranslationEngine:
 
         path = verify_model(root, spec, cancel)
         self.tokenizer = sentencepiece.SentencePieceProcessor(model_file=str(path / "sentencepiece.model"))
-        device = settings.caption_device
+        from .components import execution_device
+
+        device = execution_device(spec, settings, emit)
         library_error = gpu_library_error() if device == "cuda" else ""
         if library_error:
             if not settings.cpu_fallback:
