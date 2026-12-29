@@ -42,7 +42,9 @@ def transcribe(engine, audio, root, spec, settings, cancel, emit, duration):
     )
     if not spans:
         return [], settings.spoken_language if settings.spoken_language != "auto" else "und"
-    key = (str(root), spec["id"], spec["revision"], settings.caption_device, settings.cpu_fallback)
+    from .memory_policy import placement_key
+
+    key = (str(root), spec["id"], spec["revision"], settings.caption_device, settings.cpu_fallback, placement_key(settings))
     if engine.cache_key != key or not engine.inference or engine.inference.process is None:
         engine.release_speech()
         engine.inference = InferenceClient(spec, verify_model(root, spec, cancel), settings, cancel, emit)

@@ -67,7 +67,9 @@ class TranslationEngine:
         self.model = self.tokenizer = self.key = None
 
     def load(self, root, spec, settings, cancel, emit):
-        key = (str(root), spec["id"], spec["revision"], settings.caption_device, settings.cpu_fallback)
+        from .memory_policy import placement_key
+
+        key = (str(root), spec["id"], spec["revision"], settings.caption_device, settings.cpu_fallback, placement_key(settings))
         if self.key == key and (not self.runtime or self.runtime.process is not None):
             if self.runtime:
                 self.runtime.cancel, self.runtime.emit = cancel, emit

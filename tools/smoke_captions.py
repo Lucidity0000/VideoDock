@@ -22,11 +22,21 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--download", action="store_true")
     parser.add_argument("--packaged", action="store_true")
+    parser.add_argument("--app-dir", type=Path, help="Check the worker in a specific portable build")
+    parser.add_argument("--output", type=Path, help="New test folder, reusing the existing cached fixtures")
+    parser.add_argument("--offline", action="store_true", help="Require cached speech and model fixtures")
+    parser.add_argument("--cpu-only", action="store_true", help="Keep all test requests on the CPU")
     args = parser.parse_args()
+    args.packaged = args.packaged or args.app_dir is not None
+    if args.offline and args.download:
+        parser.error("Choose either --offline or --download.")
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     os.environ["HF_HUB_OFFLINE"] = "1"
-    output = ROOT / ".test-artifacts" / "local-captions"
-    output.mkdir(parents=True, exist_ok=True)
+    fixtures = ROOT / ".test-artifacts" / "local-captions"
+    output = args.output.resolve() if args.output else fixtures
+    output.mkdir(parents=True, exist_ok=args.output is None)
+    if args.app_dir:
+        os.environ["VIDEODOCK_RESOURCE_DIR"] = str(args.app_dir.resolve() / "_internal")
     os.environ["VIDEODOCK_DATA_DIR"] = str(output / ("packaged-data" if args.packaged else "source-data"))
     from PySide6.QtWidgets import QApplication
 
@@ -38,7 +48,7 @@ def main():
     from videodock.store import Store
 
     app = QApplication([])
-    models = output / "models"
+    models = fixtures / "models"
     store = Store(output / "acceptance.sqlite3")
     store.set_preference("model_folder", str(models))
     controller = QueueController(store)
@@ -77,8 +87,10 @@ def main():
         print("Model download, cancellation, resume and checksum verification passed.", flush=True)
     if not is_ready(models, spec):
         raise ValueError("Run with --download to install the test model.")
-    speech = output / "speech.flac"
+    speech = fixtures / "speech.flac"
     if not speech.exists():
+        if args.offline:
+            raise FileNotFoundError(f"Offline speech fixture missing at {speech}")
         from urllib.request import urlopen
 
         with urlopen(
@@ -151,21 +163,23 @@ def main():
     }
     results = {}
     if args.packaged:
-        resource = ROOT / "dist" / f"VideoDock-{__version__}" / "_internal"
+        folder = args.app_dir.resolve() if args.app_dir else ROOT / "dist" / f"VideoDock-{__version__}"
+        resource = folder / "_internal"
         worker = resource / "vendor" / "VideoDockWorker.exe"
         env = os.environ.copy()
         env["VIDEODOCK_RESOURCE_DIR"] = str(resource)
+        devices = ["cpu", "cpu"] if args.cpu_only else ["cpu", "cuda"]
         requests = [
             {
                 "action": "caption_service",
                 "job": {
                     **job,
-                    "id": "packaged-" + device,
+                    "id": f"packaged-{index}-{device}",
                     "settings": replace(settings, caption_device=device).to_dict(),
                 },
                 "model_folder": str(models),
             }
-            for device in ["cpu", "cuda"]
+            for index, device in enumerate(devices)
         ]
         started = time.monotonic()
         result = subprocess.run(
@@ -187,7 +201,8 @@ def main():
         )
         results["packaged_seconds"] = round(time.monotonic() - started, 2)
         results["warnings"] = [event for event in events if event["type"] == "warning"]
-        print("Packaged CPU/GPU-fallback caption worker and persistent session passed.", flush=True)
+        results["requested_devices"] = devices
+        print("Packaged caption worker and persistent session passed.", flush=True)
         import videodock.controller as controller_module
 
         controller_module.worker_command = lambda: [str(worker)]
@@ -238,7 +253,8 @@ def main():
         original_connect = socket.socket.connect
         socket.socket.connect = denied
         try:
-            for device, mode in [("cpu", "sidecar"), ("cuda", "embed"), ("cpu", "burn")]:
+            embed_device = "cpu" if args.cpu_only else "cuda"
+            for device, mode in [("cpu", "sidecar"), (embed_device, "embed"), ("cpu", "burn")]:
                 events = []
                 request = {
                     **job,

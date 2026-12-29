@@ -111,3 +111,52 @@ def test_alignment_retains_transcript_punctuation_and_whitespace():
     timed = timed_words(words, '"Hello, world!"', 2, 4)
     assert "".join(word.word for word in timed) == '"Hello, world!"'
     assert [(word.start, word.end) for word in timed] == [(2.1, 2.4), (2.5, 2.9)]
+
+
+def test_memory_changes_reload_a_cached_additional_model(monkeypatch, tmp_path):
+    loads = []
+
+    class Client:
+        def __init__(self, spec, path, settings, cancel, emit):
+            loads.append(settings.gpu_layers)
+            self.device, self.process = "cuda", object()
+
+        def close(self):
+            self.process = None
+
+    monkeypatch.setattr("videodock.inference_client.InferenceClient", Client)
+    monkeypatch.setattr("videodock.translation.verify_model", lambda *args: tmp_path)
+    engine, spec = TranslationEngine(), model_spec("index-translate-2b-q4-k-m")
+    settings = DownloadSettings(caption_device="cuda", gpu_layers=2)
+    for saved in (settings, settings, replace(settings, gpu_layers=4)):
+        engine.load(tmp_path, spec, saved, threading.Event(), lambda _: None)
+    assert loads == [2, 4]
+
+
+def test_old_helper_cannot_silently_ignore_custom_memory_controls():
+    import io
+    import queue
+    from types import SimpleNamespace
+
+    client = object.__new__(InferenceClient)
+    client.settings = DownloadSettings(vram_budget_mb=1024)
+    client.cancel = threading.Event()
+    client.process = SimpleNamespace(stdin=io.BytesIO())
+    client.events = queue.Queue()
+    client.events.put({"type": "runtime", "device": "cuda", "backend": "old helper"})
+    with pytest.raises(ValueError, match="predates memory controls"):
+        client._call({"action": "load"})
+
+
+def test_custom_memory_selects_updated_source_helper(tmp_path, monkeypatch):
+    from videodock.inference_client import inference_command
+
+    monkeypatch.setattr("videodock.inference_client.resource_directory", lambda: tmp_path)
+    executable = tmp_path / "vendor/inference/VideoDockInferenceWorker.exe"
+    executable.parent.mkdir(parents=True)
+    executable.write_bytes(b"old frozen helper")
+    python = tmp_path / ".venv-inference/Scripts/python.exe"
+    python.parent.mkdir(parents=True)
+    python.write_bytes(b"source python")
+    assert inference_command() == [str(executable)]
+    assert inference_command(source=True) == [str(python), "-m", "videodock.inference_worker"]

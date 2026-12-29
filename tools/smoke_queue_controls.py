@@ -18,11 +18,16 @@ sys.path.insert(0, str(ROOT))
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--packaged", action="store_true")
+    parser.add_argument("--app-dir", type=Path, help="Use the worker inside this portable build")
+    parser.add_argument("--output", type=Path, help="New isolated output directory")
     args = parser.parse_args()
+    args.packaged = args.packaged or args.app_dir is not None
     from videodock import __version__
 
     output = ROOT / ".test-artifacts/releases" / __version__ / ("controls-packaged-worker" if args.packaged else "controls-source")
-    output.mkdir(parents=True, exist_ok=True)
+    if args.output:
+        output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=args.output is None)
     os.environ.update(QT_QPA_PLATFORM="offscreen", VIDEODOCK_DATA_DIR=str(output / "data"), HF_HUB_OFFLINE="1")
     from PySide6.QtWidgets import QApplication
 
@@ -37,7 +42,8 @@ def main():
     fixture = ROOT / ".test-artifacts/local-captions/speech.flac"
     assert hashlib.sha256(fixture.read_bytes()).hexdigest() == "63a4b1e4c1dc655ac70961ffbf518acd249df237e5a0152faae9a4a836949715"
     if args.packaged:
-        resources = ROOT / "dist" / f"VideoDock-{__version__}" / "_internal"
+        folder = args.app_dir.resolve() if args.app_dir else ROOT / "dist" / f"VideoDock-{__version__}"
+        resources = folder / "_internal"
         os.environ["VIDEODOCK_RESOURCE_DIR"] = str(resources)
         controller.worker_command = lambda: [str(resources / "vendor/VideoDockWorker.exe")]
     source = output / "checkpoint-65s.wav"

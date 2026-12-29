@@ -2,30 +2,43 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import shutil
 import sys
+import threading
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-OUTPUT = ROOT / ".test-artifacts/ui-refresh/download-button"
-os.environ["QT_QPA_PLATFORM"] = "offscreen"
-os.environ["VIDEODOCK_DATA_DIR"] = str(OUTPUT / "appdata")
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, help="Fresh isolated output directory")
+    parser.add_argument("--app-dir", type=Path, help="Use the worker from this local build")
+    args = parser.parse_args()
+    output = args.output.resolve() if args.output else ROOT / ".test-artifacts/ui-refresh/download-button"
+    output.mkdir(parents=True, exist_ok=args.output is None)
+    os.environ.update(QT_QPA_PLATFORM="offscreen", VIDEODOCK_DATA_DIR=str(output / "appdata"))
     from PySide6.QtWidgets import QApplication
 
-    from videodock.caption_models import is_ready, model_path, model_spec
+    from videodock import controller
+    from videodock.caption_models import is_ready, model_path, model_spec, verify_file
     from videodock.store import Store
     from videodock.ui import MainWindow
 
+    if args.app_dir:
+        resources = args.app_dir.resolve() / "_internal"
+        if (resources / "LIGHTWEIGHT.txt").is_file():
+            parser.error("Local model installation requires the Full build.")
+        os.environ["VIDEODOCK_RESOURCE_DIR"] = str(resources)
+        controller.worker_command = lambda: [str(resources / "vendor/VideoDockWorker.exe")]
     app = QApplication([])
-    store = Store(OUTPUT / "appdata/videodock.sqlite3")
-    models = OUTPUT / "models"
+    store = Store(output / "appdata/videodock.sqlite3")
+    models = output / "models"
     store.set_preference("model_folder", str(models))
     spec = model_spec("m2m100-418m")
     source = ROOT / ".test-artifacts/local-captions/models"
@@ -39,6 +52,7 @@ def main():
         destination = stage / entry["name"]
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(model_path(source, spec) / entry["name"], destination)
+        assert verify_file(destination, entry, threading.Event()), "Corrupt cached model fixture"
     window = MainWindow(store)
     panel = window.settings_panel.translation_panel
     assert "Not downloaded" in panel.model_status.text()
@@ -59,7 +73,7 @@ def main():
     result = {"button": "Download translation model", "model": spec["id"],
               "verified_bytes": spec["bytes"], "status": panel.model_status.text(),
               "use_enabled": True, "network_download": False}
-    (OUTPUT / "report.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    (output / "report.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     window.close()
     store.close()
     print(json.dumps(result, indent=2))

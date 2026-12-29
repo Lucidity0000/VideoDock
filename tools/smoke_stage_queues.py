@@ -20,9 +20,12 @@ sys.path.insert(0, str(ROOT))
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--packaged", action="store_true")
+    parser.add_argument("--app-dir", type=Path, help="Use the worker and media tools in this portable build")
+    parser.add_argument("--output", type=Path, help="Fresh isolated output directory")
     parser.add_argument("--auto-download", action="store_true", help="Run download → captions → translation with one start")
     parser.add_argument("--pause-download", action="store_true", help="Pause downloads after starting its active job")
     args = parser.parse_args()
+    args.packaged = args.packaged or args.app_dir is not None
     if args.pause_download and not args.auto_download:
         parser.error("--pause-download requires --auto-download")
     from videodock import __version__
@@ -32,28 +35,36 @@ def main():
         output = output.with_name(output.name + "-auto")
     if args.pause_download:
         output = output.with_name(output.name + "-paused-download")
-    output.mkdir(parents=True, exist_ok=True)
-    os.environ.update(QT_QPA_PLATFORM="offscreen", VIDEODOCK_DATA_DIR=str(output / "data"))
+    if args.output:
+        output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=args.output is None)
+    os.environ.update(QT_QPA_PLATFORM="offscreen", VIDEODOCK_DATA_DIR=str(output / "data"), HF_HUB_OFFLINE="1")
     from PySide6.QtWidgets import QApplication
 
     from videodock import controller
+    from videodock.caption_models import is_ready, model_spec
     from videodock.media import probe
     from videodock.models import DownloadSettings
     from videodock.store import Store
 
     if args.packaged:
-        resources = ROOT / "dist" / f"VideoDock-{__version__}" / "_internal"
+        folder = args.app_dir.resolve() if args.app_dir else ROOT / "dist" / f"VideoDock-{__version__}"
+        resources = folder / "_internal"
         os.environ["VIDEODOCK_RESOURCE_DIR"] = str(resources)
         controller.worker_command = lambda: [str(resources / "vendor/VideoDockWorker.exe")]
     else:
         resources = ROOT
+    fixtures = ROOT / ".test-artifacts/local-captions"
+    assert all(is_ready(fixtures / "models", model_spec(key)) for key in ("base", "m2m100-418m"))
+    speech = fixtures / "speech.flac"
+    assert hashlib.sha256(speech.read_bytes()).hexdigest() == "63a4b1e4c1dc655ac70961ffbf518acd249df237e5a0152faae9a4a836949715"
     media = output / "字幕測試.mp4"
     subprocess.run([str(resources / "vendor/ffmpeg.exe"), "-nostdin", "-y", "-v", "error", "-f", "lavfi",
-                    "-i", "color=size=320x180:rate=15", "-i", str(ROOT / ".test-artifacts/local-captions/speech.flac"),
-                    "-t", "11", "-shortest", "-c:v", "libx264", "-c:a", "aac", str(media)], check=True)
+                    "-i", "color=size=320x180:rate=15", "-i", str(speech),
+                    "-t", "11", "-shortest", "-c:v", "libx264", "-c:a", "aac", str(media)], check=True, timeout=30)
     app = QApplication([])
     store = Store(output / "data/videodock.sqlite3")
-    store.set_preference("model_folder", str(ROOT / ".test-artifacts/local-captions/models"))
+    store.set_preference("model_folder", str(fixtures / "models"))
     settings = DownloadSettings(caption_source="local", caption_mode="embed", caption_model="base",
                                 spoken_language="en", caption_device="cpu", translate=True,
                                 target_languages=("zh-Hant", "ja"), default_language="zh-Hant")

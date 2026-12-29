@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.7.0 — 2026-12-29
+
+This source update adds a lighter Windows setup and a redesigned desktop. See the [Windows quick start](README.md#run-on-windows) and [measured results](RELEASE_VALIDATION.md).
+
+### Desktop and performance
+
+- Move Downloads, Queue, Library, History, Download settings, Models and Preferences into a collapsible sidebar. Add keyboard navigation, drag-and-drop link import and English and Traditional Chinese layouts.
+- Load secondary pages and diagnostics on demand, batch preview and database changes, paint progress directly in tables and skip idle queue reads. Release closed windows and ignore signals from finished workers.
+- Fetch thumbnails only for the selected entry, cancel stale requests and cache at most 24 previews. Load the SVG renderer explicitly on Windows.
+- Read metadata while downloading ordinary queue jobs in one yt-dlp process. Preserve language checks for immediate subtitle downloads and the selected language when browsing uninspected videos.
+- Fit table columns to the viewport and retain proportions, compact rows, sorting, selection and scroll positions. Save resizable link, preview and queue panels.
+- Add separate system and application resource monitors with shared asynchronous sampling, including descendant workers and Windows GPU and video memory usage.
+
+### Queues and library
+
+- Add a full Queue page backed by the same three stage queues. Prioritize, hold, resume or edit selected pending jobs. Keep active work, individual holds, paused stages and relative order intact.
+- Combine search, playlist, stage, result and download-state filters. Keep display sorting independent from the saved execution order and identify existing or missing downloads.
+- Compare saved playlists with the current list or previous source snapshot. Review selected changes, preserve local edits and reuse preview entries without another fetch.
+- Add searchable Library and History notes, remembered external players and playback of original or captioned media. Restore cancelled work to the correct stage with its existing media and checkpoints.
+- Add named presets, built-in defaults and validated settings-only JSON backup and restore. Apply presets to individual items or pending batches with review and stage locks.
+
+### Captions, integrations and packaging
+
+- Add independent subtitle outline, shadow and background controls to preview, burning and re-export. Add per-job model placement budgets and GGUF offload controls.
+- Add optional Google Drive backup or destination with per-job targets, protected credentials, independent pause and retry, resumable transfers and verification. Resume from server-confirmed offsets after interruptions and retain local files.
+- Add a console interface for preview, downloads, queue management, presets and Drive. It shares the desktop's settings, database and single-instance lock.
+- Use PySide6 Essentials and add Lightweight setup for media and creator captions. Leave jobs requiring local models for Full while other eligible work continues. Select a compatible NumPy pin for Python 3.11.
+- Build optional Windows portable profiles with a shared GUI and CLI runtime. Add repeatable benchmarks and checks for keyboard access, localization, offline caption handoffs, progress and batch operations. The repository ships source only.
+
 ## 0.6.1 — 2026-10-27
 
 - Move the shared/custom Settings indicator from preview rows into all three queues, with current shared-value comparisons and difference tooltips.

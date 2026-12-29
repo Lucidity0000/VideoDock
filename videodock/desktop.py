@@ -7,7 +7,7 @@ from PySide6.QtCore import QProcess, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QDialog, QMenu, QPushButton, QSystemTrayIcon, QVBoxLayout
 
-from .models import ACTIVE, PENDING
+from .i18n import tr
 from .queue_ui import plain_label
 from .theme import ASSETS
 
@@ -38,19 +38,19 @@ class DesktopIntegration:
         self.process = None
         self.tray = QSystemTrayIcon(QIcon(f"{ASSETS}/mark.svg"), window)
         self.menu = QMenu(window)
-        self.menu.addAction("Show VideoDock", self.show)
+        self.menu.addAction(tr("Show VideoDock"), self.show)
         self.menu.addSeparator()
         for stage, title in (("download", "Downloading"), ("caption", "Captioning"), ("translation", "Translating")):
             menu = self.menu.addMenu(title)
-            menu.addAction("Start / resume queue", lambda stage=stage: window.controller.start(stage))
-            menu.addAction("Pause queue after active jobs", lambda stage=stage: window.controller.pause(stage))
-        self.menu.addAction("Queue schedules…", window.queue_schedules)
-        self.menu.addAction("Background and completion…", window.queue_options)
-        self.menu.addAction("Cancel power action", lambda: self.arm("none"))
+            menu.addAction(tr("Start / resume queue"), lambda stage=stage: window.controller.start(stage))
+            menu.addAction(tr("Pause queue after active jobs"), lambda stage=stage: window.controller.pause(stage))
+        self.menu.addAction(tr("Queue schedules…"), window.queue_schedules)
+        self.menu.addAction(tr("Background and completion…"), window.queue_options)
+        self.menu.addAction(tr("Cancel power action"), lambda: self.arm("none"))
         self.menu.addSeparator()
-        self.menu.addAction("Exit VideoDock", self.exit)
+        self.menu.addAction(tr("Exit VideoDock"), self.exit)
         self.tray.setContextMenu(self.menu)
-        self.tray.setToolTip("VideoDock")
+        self.tray.setToolTip(tr("VideoDock"))
         self.tray.activated.connect(lambda reason: self.show() if reason == QSystemTrayIcon.ActivationReason.Trigger else None)
         self.tray.messageClicked.connect(self.show)
         if self.available:
@@ -72,7 +72,7 @@ class DesktopIntegration:
     def notify(self, kind, title, message):
         if not self.window.store.preference("notify_" + kind, True):
             return
-        self.window.show_notice(f"{title}: {message}")
+        self.window.show_notice(tr('{0}: {1}', title, message))
         if self.available and self.tray.supportsMessages():
             icon = QSystemTrayIcon.MessageIcon.Warning if kind == "failure" else QSystemTrayIcon.MessageIcon.Information
             self.tray.showMessage(title, message[:1200], icon, 8000)
@@ -85,12 +85,14 @@ class DesktopIntegration:
     def ready(self):
         window = self.window
         return (not window.controller.active and not window.controller.caption_id and not window.controller.model_workers
-                and not window.background and not window.controller.shutting_down and not window.closing
-                and not any(not job["removed"] and job["status"] in ACTIVE | PENDING for job in window.store.jobs())
-                and not any(item["state"] == "pending" for item in window.store.schedules()))
+                and not window.controller.upload_workers and not window.controller.pending_uploads()
+                and not any(u["state"] == "failed" for u in window.store.uploads())
+                and not window.background and not getattr(window, "playlist_update_dialog", None)
+                and not window.controller.shutting_down and not window.closing
+                and not window.store.has_unfinished_jobs() and not window.store.pending_schedules())
 
     def check_countdown(self):
-        self.tray.setToolTip("VideoDock · " + self.window.summary.text())
+        self.tray.setToolTip(tr("VideoDock · " + self.window.summary.text()))
         if self.countdown and not self.ready():
             self.arm("none")
 
@@ -100,11 +102,11 @@ class DesktopIntegration:
             return
         self.show()
         dialog = QDialog(self.window)
-        dialog.setWindowTitle("Queue complete — scheduled power action")
+        dialog.setWindowTitle(tr("Queue complete — scheduled power action"))
         layout = QVBoxLayout(dialog)
-        text = plain_label("")
+        text = plain_label(tr(""))
         layout.addWidget(text)
-        cancel = QPushButton("Cancel power action")
+        cancel = QPushButton(tr("Cancel power action"))
         cancel.clicked.connect(dialog.reject)
         layout.addWidget(cancel)
         self.countdown = dialog
@@ -122,7 +124,7 @@ class DesktopIntegration:
             if not self.ready() or self.power_action != action:
                 dialog.reject()
                 return
-            text.setText(f"All queues completed successfully. {action.capitalize()} in {remaining} seconds.")
+            text.setText(tr('All queues completed successfully. {0} in {1} seconds.', action.capitalize(), remaining))
             if remaining <= 0:
                 dialog.accept()
                 self.perform(action)
@@ -144,10 +146,10 @@ class DesktopIntegration:
         try:
             command = power_command(action)
         except ValueError as exc:
-            self.window.show_notice(str(exc))
+            self.window.show_notice(tr(str(exc)))
             return
         self.process = QProcess(self.window)
-        self.process.errorOccurred.connect(lambda _: self.window.show_notice("Could not start the power action: " + self.process.errorString()))
+        self.process.errorOccurred.connect(lambda _: self.window.show_notice(tr("Could not start the power action: " + self.process.errorString())))
         self.process.finished.connect(lambda code, *_: self.window.show_notice(
-            "Power action failed. Check Windows power settings and permissions." if code else "Power action requested."))
+            tr("Power action failed. Check Windows power settings and permissions." if code else "Power action requested.")))
         self.process.start(command[0], command[1:])

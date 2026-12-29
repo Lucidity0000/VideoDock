@@ -12,12 +12,27 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 def app():
     from PySide6.QtWidgets import QApplication
 
-    return QApplication.instance() or QApplication([])
+    existing = QApplication.instance()
+    application = existing or QApplication([])
+    yield application
+    if existing is None:
+        from videodock.resources import shutdown_resource_sampling
+
+        # Shut down native providers and Qt on the GUI thread while Python is live.
+        shutdown_resource_sampling()
+        application.shutdown()
 
 
 @pytest.fixture(autouse=True)
-def isolated_app_data(tmp_path, monkeypatch):
+def isolated_app_data(tmp_path, monkeypatch, request):
     monkeypatch.setenv("VIDEODOCK_DATA_DIR", str(tmp_path / "appdata"))
+    yield
+    if "app" in request.fixturenames:
+        from PySide6.QtCore import QCoreApplication, QEvent
+
+        # These tests pump processEvents() without entering QApplication.exec().
+        # Finish the deleteLater() calls the normal desktop event loop would drain.
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 @pytest.fixture

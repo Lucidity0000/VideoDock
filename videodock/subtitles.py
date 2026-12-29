@@ -84,16 +84,24 @@ def ass_text(cues, settings):
     from .captions import validate_cues
 
     validate_cues(cues)
-    rgb = settings.burn_color.lstrip("#")
-    color = "&H00" + rgb[4:6] + rgb[2:4] + rgb[0:2]
+    def ass_color(hex_color, alpha=0):
+        rgb = hex_color.lstrip("#")
+        return f"&H{alpha:02X}" + rgb[4:6] + rgb[2:4] + rgb[0:2]
+
+    color = ass_color(settings.burn_color)
+    outline = ass_color(settings.burn_outline_color)
+    shadow = ass_color(settings.burn_shadow_color, 128)
+    box = ass_color(settings.burn_box_color, round(255 * (1 - settings.burn_box_opacity / 100)))
     alignment = {"bottom": 2, "middle": 5, "top": 8}[settings.burn_position]
     header = (
         "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\nWrapStyle: 0\n"
         "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
         "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, "
         "Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: Default,{settings.burn_font},{settings.burn_size},{color},{color},&H00000000,&H80000000,"
-        f"0,0,0,0,100,100,0,0,1,2,1,{alignment},30,30,30,1\n"
+        f"Style: Default,{settings.burn_font},{settings.burn_size},{color},{color},{outline},{shadow},"
+        f"0,0,0,0,100,100,0,0,1,{settings.burn_outline},{settings.burn_shadow},{alignment},30,30,30,1\n"
+        + (f"Style: Box,{settings.burn_font},{settings.burn_size},&HFF000000,&HFF000000,{box},{box},"
+           f"0,0,0,0,100,100,0,0,3,{max(2, settings.burn_outline)},0,{alignment},30,30,30,1\n" if settings.burn_box else "") +
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
 
@@ -104,5 +112,7 @@ def ass_text(cues, settings):
     for cue in cues:
         text = cue["text"].replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
         text = text.replace("\n", "\\N")
-        header += f"Dialogue: 0,{stamp(cue['start'])},{stamp(cue['end'])},Default,,0,0,0,,{text}\n"
+        if settings.burn_box:
+            header += f"Dialogue: 0,{stamp(cue['start'])},{stamp(cue['end'])},Box,,0,0,0,,{text}\n"
+        header += f"Dialogue: 1,{stamp(cue['start'])},{stamp(cue['end'])},Default,,0,0,0,,{text}\n"
     return header

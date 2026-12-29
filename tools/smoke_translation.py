@@ -24,9 +24,18 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--download", action="store_true")
     parser.add_argument("--packaged", action="store_true")
+    parser.add_argument("--app-dir", type=Path, help="Use the worker inside this portable build")
+    parser.add_argument("--output", type=Path, help="New isolated output directory")
+    parser.add_argument("--cpu-only", action="store_true", help="Keep all test requests on the CPU")
     args = parser.parse_args()
+    args.packaged = args.packaged or args.app_dir is not None
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     os.environ["HF_HUB_OFFLINE"] = "1"
+    output = args.output.resolve() if args.output else ROOT / ".test-artifacts" / "translation"
+    output.mkdir(parents=True, exist_ok=args.output is None)
+    os.environ["VIDEODOCK_DATA_DIR"] = str(output / "data")
+    if args.app_dir:
+        os.environ["VIDEODOCK_RESOURCE_DIR"] = str(args.app_dir.resolve() / "_internal")
     from PySide6.QtWidgets import QApplication
 
     from videodock.caption_models import is_ready, model_spec
@@ -37,8 +46,6 @@ def main():
     from videodock.models import DownloadSettings
     from videodock.store import Store
 
-    output = ROOT / ".test-artifacts" / "translation"
-    output.mkdir(parents=True, exist_ok=True)
     models = ROOT / ".test-artifacts" / "local-captions" / "models"
     app = QApplication.instance() or QApplication([])
     store = Store(output / "download-validation.sqlite3")
@@ -91,7 +98,7 @@ def main():
         target_languages=("zh-Hant", "ja"),
         default_language="zh-Hant",
         track_order=("en", "zh-Hant", "ja"),
-        caption_device="cuda",
+        caption_device="cpu" if args.cpu_only else "cuda",
         cpu_fallback=True,
     )
     settings.validate()
@@ -108,9 +115,9 @@ def main():
     if args.packaged:
         from videodock import __version__
 
-        executable = (
-            ROOT / "dist" / f"VideoDock-{__version__}" / "_internal" / "vendor" / "VideoDockWorker.exe"
-        )
+        folder = args.app_dir.resolve() if args.app_dir else ROOT / "dist" / f"VideoDock-{__version__}"
+        os.environ["VIDEODOCK_RESOURCE_DIR"] = str(folder / "_internal")
+        executable = folder / "_internal" / "vendor" / "VideoDockWorker.exe"
         proc = subprocess.Popen(
             [str(executable)],
             stdin=subprocess.PIPE,

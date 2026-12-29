@@ -107,21 +107,32 @@ def download(job: dict, cancel: threading.Event, emit) -> None:
     for name in ("ffmpeg", "ffprobe"):
         if not find_binary(name):
             raise ValueError(f"{name} is missing. Open Dependencies for setup instructions.")
+    url = validate_url(job["url"])
     emit({"type": "status", "status": "inspecting"})
-    info = extract(job["url"], cancel)
-    emit({"type": "title", "title": info.get("title", job["title"])})
+
+    def metadata(info):
+        emit({"type": "title", "title": info.get("title") or job["title"]})
+        emit({"type": "metadata", "uploader": info.get("uploader") or "", "upload_date": info.get("upload_date") or ""})
+
     deferred = settings.deferred_captions or (
         job.get("split_stages", False) and settings.caption_mode != "none" and settings.caption_source != "off"
     )
     if deferred or settings.caption_source == "off":
         settings = replace(settings, caption_mode="none")
-    caption_key = "automatic_captions" if settings.caption_source == "auto" else "subtitles"
-    if settings.caption_mode != "none" and settings.caption_language not in (info.get(caption_key) or {}):
-        languages = ", ".join(sorted((info.get(caption_key) or {}).keys())[:20]) or "none"
-        raise ValueError(
-            f"{settings.caption_language} {settings.caption_source} captions are unavailable. "
-            f"Available languages: {languages}. Choose another language/source or turn captions off."
-        )
+    inline_captions = settings.caption_mode != "none"
+    if inline_captions:
+        # Only an immediate subtitle request needs a language availability
+        # check before any media is written. The queued caption stage checks its own.
+        info = extract(url, cancel)
+        metadata(info)
+        caption_key = "automatic_captions" if settings.caption_source == "auto" else "subtitles"
+        available = info.get(caption_key) or {}
+        if settings.caption_language not in available:
+            languages = ", ".join(sorted(available)[:20]) or "none"
+            raise ValueError(
+                f"{settings.caption_language} {settings.caption_source} captions are unavailable. "
+                f"Available languages: {languages}. Choose another language/source or turn captions off."
+            )
     work = destination / ".videodock" / job["id"]
     work.mkdir(parents=True, exist_ok=True)
     prefix = f"{job['playlist_index']:03d} - " if job.get("playlist_index") else ""
@@ -152,7 +163,7 @@ def download(job: dict, cancel: threading.Event, emit) -> None:
         "--progress-template",
         "postprocess:VD_STAGE:%(progress.status)s",
     ]
-    if settings.caption_mode != "none":
+    if inline_captions:
         command += [
             "--write-auto-subs" if settings.caption_source == "auto" else "--write-subs",
             "--sub-langs",
@@ -162,14 +173,25 @@ def download(job: dict, cancel: threading.Event, emit) -> None:
             "--convert-subs",
             settings.caption_format,
         ]
-    command += ["--", validate_url(job["url"])]
+    else:
+        # Get just the three fields we persist from the *same* extractor pass
+        # as the transfer. JSON quoting protects Unicode, quotes and newlines.
+        command += [
+            "--no-simulate", "--print",
+            'video:VD_METADATA:{"title":%(title)j,"uploader":%(uploader)j,"upload_date":%(upload_date)j}',
+        ]
+    command += ["--", url]
     paths: list[Path] = []
     last_update = 0.0
-    emit({"type": "status", "status": "downloading"})
+    if inline_captions:
+        emit({"type": "status", "status": "downloading"})
 
     def on_line(line: str):
         nonlocal last_update
-        if line.startswith("VD_FILE:"):
+        if line.startswith("VD_METADATA:"):
+            metadata(json.loads(line.removeprefix("VD_METADATA:")))
+            emit({"type": "status", "status": "downloading"})
+        elif line.startswith("VD_FILE:"):
             paths.append(Path(json.loads(line.removeprefix("VD_FILE:"))))
         elif line.startswith("VD_PROGRESS:"):
             progress = json.loads(line.removeprefix("VD_PROGRESS:"))
@@ -193,7 +215,10 @@ def download(job: dict, cancel: threading.Event, emit) -> None:
         elif line.startswith("ERROR:") or line.startswith("WARNING:"):
             emit({"type": "warning", "message": line})
 
-    run_lines(command, cancel, on_line)
+    if inline_captions:
+        run_lines(command, cancel, on_line)
+    else:
+        run_lines(command, cancel, on_line, timeout=300, timeout_until="VD_METADATA:")
     if not paths or not paths[-1].is_file():
         raise ValueError("Download finished without a media file. Retry or inspect the source again.")
     source = paths[-1].resolve()
@@ -202,7 +227,7 @@ def download(job: dict, cancel: threading.Event, emit) -> None:
     # Conversion needs room for a second full output alongside the downloaded source.
     check_destination(destination, max(MIN_FREE, source.stat().st_size * 2))
     caption = None
-    if settings.caption_mode != "none":
+    if inline_captions:
         candidates = sorted(work.glob(f"*.{settings.caption_language}.{settings.caption_format}"))
         if not candidates:
             raise ValueError(

@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 
+from .dependencies import LOCAL_MODELS_NOTICE
 from .engine import download, extract, inspect_urls
 from .models import summarize_info
 from .processes import Cancelled
@@ -75,6 +76,14 @@ def control_lines():
         yield pending.decode("utf-8")
 
 
+def error_message(error):
+    if isinstance(error, ModuleNotFoundError) and error.name in {
+        "faster_whisper", "ctranslate2", "av", "numpy", "onnxruntime", "sentencepiece", "tokenizers",
+    }:
+        return LOCAL_MODELS_NOTICE
+    return str(error)
+
+
 def main() -> int:
     # PyInstaller's console bootloader can reset standard stream encodings on
     # Windows even when PYTHONIOENCODING is set. The GUI protocol is always UTF-8.
@@ -128,7 +137,7 @@ def main() -> int:
                 except Cancelled:
                     caption_emit({"type": "cancelled"})
                 except Exception as exc:
-                    caption_emit({"type": "error", "message": str(exc)})
+                    caption_emit({"type": "error", "message": error_message(exc)})
                 cancel.clear()
                 caption_emit({"type": "caption_idle"})
                 request = requests.get()
@@ -138,6 +147,12 @@ def main() -> int:
             from .caption_models import download_model
 
             download_model(Path(request["model_folder"]), request["model_id"], cancel, emit)
+        elif request["action"] == "drive_auth":
+            from .drive import authorize
+            authorize(request["config"], cancel, emit)
+        elif request["action"] == "drive_upload":
+            from .drive import upload
+            upload(request["job"], request["config"], cancel, emit)
         elif request["action"] == "inspect":
             inspect_urls(request["urls"], cancel, emit)
         elif request["action"] == "detail":
@@ -160,7 +175,7 @@ def main() -> int:
         emit({"type": "cancelled"})
         return 2
     except Exception as exc:
-        emit({"type": "error", "message": str(exc)})
+        emit({"type": "error", "message": error_message(exc)})
         return 1
 
 

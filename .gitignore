@@ -22,3 +22,14 @@ outputs/
 .videodock/
 .videodock-captions/
 
+# Local launchers and desktop metadata
+*.lnk
+Thumbs.db
+.DS_Store
+
+# Desktop OAuth clients and resumable Drive transfers
+client_secret*.json
+credentials.json
+google-drive.token
+drive-upload-*.state
+

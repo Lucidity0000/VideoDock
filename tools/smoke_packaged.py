@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import subprocess
@@ -12,21 +13,27 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
-OUTPUT = ROOT / ".test-artifacts" / "releases" / VERSION / "packaged"
+DEFAULT_OUTPUT = ROOT / ".test-artifacts" / "releases" / VERSION / "packaged"
 
 
 def main():
-    OUTPUT.mkdir(parents=True, exist_ok=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--app-dir", type=Path, default=ROOT / "dist" / f"VideoDock-{VERSION}")
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    args = parser.parse_args()
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
     environment = os.environ.copy()
+    environment.pop("VIDEODOCK_RESOURCE_DIR", None)
     environment["QT_QPA_PLATFORM"] = "offscreen"
-    environment["VIDEODOCK_DATA_DIR"] = str(OUTPUT / "appdata")
+    environment["VIDEODOCK_DATA_DIR"] = str(output / "appdata")
     environment["PYTHONIOENCODING"] = "utf-8"
-    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
-    gui = ROOT / "dist" / f"VideoDock-{version}" / "VideoDock.exe"
-    subprocess.run([str(gui), "--smoke-test", str(OUTPUT)], env=environment, check=True, timeout=30)
-    report = json.loads((OUTPUT / "report.json").read_text(encoding="utf-8"))
-    assert report["tabs"] == 5 and (OUTPUT / "window.png").is_file()
-    assert report["page_names"] == ["Downloads", "Download settings", "Models", "History",
+    gui = args.app_dir.resolve() / "VideoDock.exe"
+    subprocess.run([str(gui), "--smoke-test", str(output)], env=environment, check=True, timeout=60)
+    report = json.loads((output / "report.json").read_text(encoding="utf-8"))
+    assert report["tabs"] == 7 and (output / "window.png").is_file()
+    assert report["icons_ready"], "Missing desktop SVG icons or preview illustration"
+    assert report["page_names"] == ["Downloads", "Queue", "Download settings", "Models", "Library", "History",
                                     "Settings and dependencies"]
     assert report["settings_tabs"] == ["Media", "Captions", "Translation", "Subtitle style"]
     assert report["queue_names"] == ["Downloading", "Captioning", "Translating"]
@@ -47,7 +54,16 @@ def main():
     assert not any("Missing" in value for value in report["dependencies"].values()), report
     environment["VIDEODOCK_RESOURCE_DIR"] = report["resources"]
     vendor = Path(report["resources"]) / "vendor"
-    media = OUTPUT / "input.mp4"
+    assert vendor.parent == gui.parent / "_internal"
+    lightweight = (vendor.parent / "LIGHTWEIGHT.txt").is_file()
+    assert report["model_download_enabled"] == (not lightweight)
+    assert Path(report["worker"][0]).resolve() == vendor / "VideoDockWorker.exe"
+    cli = gui.with_name("videodock-cli.exe")
+    if cli.is_file():
+        result = subprocess.run([str(cli), "--json", "jobs"], env=environment, capture_output=True,
+                                text=True, encoding="utf-8", timeout=30, check=True)
+        assert json.loads(result.stdout), result.stdout
+    media = output / "input.mp4"
     subprocess.run(
         [
             str(vendor / "ffmpeg.exe"),
@@ -76,7 +92,7 @@ def main():
 
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
-            super().__init__(*args, directory=str(OUTPUT), **kwargs)
+            super().__init__(*args, directory=str(output), **kwargs)
 
         def log_message(self, *_):
             pass
@@ -85,9 +101,13 @@ def main():
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        (OUTPUT / "index.html").write_text(
+        (output / "creator.vtt").write_text(
+            "WEBVTT\n\n00:00:00.100 --> 00:00:00.800\nOriginal caption 測試\n", encoding="utf-8",
+        )
+        (output / "index.html").write_text(
             '<html><head><meta charset="utf-8"><title>機器學習基石 · Unicode preview</title></head>'
-            '<body><video src="input.mp4"></video></body></html>',
+            '<body><video><source src="input.mp4" type="video/mp4">'
+            '<track kind="subtitles" src="creator.vtt" srclang="en" label="English"></video></body></html>',
             encoding="utf-8",
         )
         inspection = subprocess.run(
@@ -114,7 +134,7 @@ def main():
                 "id": "packaged",
                 "url": f"http://127.0.0.1:{server.server_port}/input.mp4",
                 "title": "機器學習基石 · Packaged smoke test",
-                "destination": str(OUTPUT / "下載測試"),
+                "destination": str(output / "下載測試"),
                 "playlist_index": 0,
                 "settings": {},
             },
@@ -133,8 +153,75 @@ def main():
         assert result.returncode == 0, (result.stdout, result.stderr)
         completed = next(event for event in events if event["type"] == "completed")
         assert Path(completed["output"]).is_file()
-        assert Path(completed["output"]).parent == OUTPUT / "下載測試"
+        assert Path(completed["output"]).parent == output / "下載測試"
+        probe = subprocess.run(
+            [str(vendor / "ffprobe.exe"), "-v", "error", "-show_entries", "stream=codec_type",
+             "-of", "json", completed["output"]], check=True, capture_output=True, timeout=20,
+        )
+        assert {"video", "audio"} <= {s["codec_type"] for s in json.loads(probe.stdout)["streams"]}
         print("Packaged GUI, Unicode preview, Unicode destination, and actual download worker passed.")
+        # Creator subtitles must work even when the local ML libraries are absent.
+        caption_job = {
+            **request["job"], "id": "creator",
+            "url": f"http://127.0.0.1:{server.server_port}/index.html",
+            "media_path": completed["output"], "output": completed["output"],
+            "settings": {"caption_mode": "sidecar", "caption_source": "creator", "caption_language": "en"},
+        }
+        captions = subprocess.run(
+            report["worker"],
+            input=json.dumps({"action": "caption_service", "job": caption_job,
+                              "model_folder": str(output / "no-models")}) + "\n",
+            capture_output=True, text=True, encoding="utf-8", env=environment, timeout=90, check=True,
+        )
+        messages = [json.loads(line) for line in captions.stdout.splitlines() if line.startswith("{")]
+        sidecar = next((m for m in messages if m["type"] == "completed"), None)
+        assert sidecar, (messages, captions.stderr)
+        assert "Original caption 測試" in Path(sidecar["caption_paths"][0]).read_text(encoding="utf-8")
+        print("Packaged creator captions passed with an empty model directory.")
+        if lightweight:
+            local_job = {**caption_job, "id": "needs-full",
+                         "settings": {"caption_mode": "sidecar", "caption_source": "local"}}
+            result = subprocess.run(
+                report["worker"],
+                input=json.dumps({"action": "caption_service", "job": local_job,
+                                  "model_folder": str(output / "no-models")}) + "\n",
+                capture_output=True, text=True, encoding="utf-8", env=environment, timeout=30, check=True,
+            )
+            events = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
+            waiting = next(event for event in events if event["type"] == "caption_waiting")
+            assert waiting["model_id"] == "small" and "full build" in waiting["message"]
+            assert all(event["type"] != "error" for event in events)
+            print("Lightweight deferred local inference without requesting model files.")
+        if cli.is_file():
+            # Test a complete run from the installed CLI, including its own
+            # resource discovery, child process and persistence across launches.
+            cli_env = environment.copy()
+            cli_env.pop("VIDEODOCK_RESOURCE_DIR", None)
+
+            def invoke(*arguments):
+                value = subprocess.run(
+                    [str(cli), "--data-dir", str(output / "cli-data"), "--json", *arguments],
+                    cwd=output, env=cli_env, capture_output=True, text=True, encoding="utf-8", timeout=100,
+                )
+                assert value.returncode == 0, (value.stderr, value.stdout)
+                return [json.loads(line) for line in value.stdout.splitlines() if line]
+
+            destination = output / "轉檔測試"
+            arguments = (f"http://127.0.0.1:{server.server_port}/index.html",
+                         "--destination", str(destination), "--format", "mp3")
+            progress = invoke("download", *arguments)
+            assert progress[0] == {"added": 1, "skipped": 0}
+            assert any(line.get("type") == "progress" for line in progress)
+            (job,) = invoke("jobs")[0]
+            audio = Path(job["output"])
+            assert job["status"] == "completed" and audio.parent == destination and audio.suffix == ".mp3"
+            codecs = subprocess.run(
+                [str(vendor / "ffprobe.exe"), "-v", "error", "-show_entries", "stream=codec_name",
+                 "-of", "json", audio], check=True, capture_output=True, timeout=15,
+            )
+            assert any(stream["codec_name"] == "mp3" for stream in json.loads(codecs.stdout)["streams"])
+            assert invoke("add", *arguments) == [{"added": 0, "skipped": 1}]
+            print("Packaged CLI download, MP3 conversion, persisted queue and duplicate detection passed.")
     finally:
         server.shutdown()
         server.server_close()

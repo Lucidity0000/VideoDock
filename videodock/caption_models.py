@@ -7,6 +7,8 @@ import shutil
 import threading
 import time
 from contextlib import contextmanager
+from copy import deepcopy
+from functools import cache
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -18,21 +20,27 @@ from .media import MIN_FREE, check_destination
 from .processes import Cancelled
 
 
-def catalog() -> list[dict]:
+@cache
+def _catalog() -> list[dict]:
     return json.loads(Path(__file__).with_name("model_catalog.json").read_text(encoding="utf-8"))
 
 
+def catalog() -> list[dict]:
+    # Callers may edit their copy without changing later integrity checks.
+    return deepcopy(_catalog())
+
+
 def model_spec(model_id: str, revision: str = "") -> dict:
-    spec = next((row for row in catalog() if row["id"] == model_id), None)
+    spec = next((row for row in _catalog() if row["id"] == model_id), None)
     if not spec or (revision and revision != spec["revision"]):
         raise ValueError("This model revision is not in the built-in catalog. Requeue with current settings.")
-    return spec
+    return deepcopy(spec)
 
 
 def task_models(task: str, *, usable_only: bool = False) -> list[dict]:
     return [
-        spec
-        for spec in catalog()
+        deepcopy(spec)
+        for spec in _catalog()
         if spec.get("task", "speech") == task and (not usable_only or not spec.get("download_only", False))
     ]
 

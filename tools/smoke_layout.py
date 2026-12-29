@@ -16,30 +16,27 @@ os.environ["VIDEODOCK_DATA_DIR"] = str(OUTPUT / "appdata")
 
 
 def main():
-    from PySide6.QtGui import QFontDatabase
     from PySide6.QtWidgets import QApplication
 
     from videodock.caption_ui import CaptionEditor
     from videodock.models import DownloadSettings
     from videodock.queue_ui import BulkSettingsDialog, ComparisonDialog, QueueOptionsDialog, ScheduleDialog
-    from videodock.saved_lists_ui import SavedListEditor, SaveListDialog
+    from videodock.saved_lists_ui import PlaylistUpdateDialog, SavedListEditor, SaveListDialog
     from videodock.store import Store
     from videodock.ui import MainWindow, OverrideDialog
 
     OUTPUT.mkdir(parents=True, exist_ok=True)
     app = QApplication([])
     app.setStyle("Fusion")
-    for name in ("segoeui.ttf", "msjh.ttc", "arial.ttf"):
-        path = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / name
-        if path.is_file():
-            QFontDatabase.addApplicationFont(str(path))
     store = Store(OUTPUT / "appdata/videodock.sqlite3")
     # Read only: cached verified packages stay in the isolated inference test library.
     store.set_preference("model_folder", str(ROOT / ".test-artifacts/model-resources/source/models"))
     settings = DownloadSettings(caption_source="local", caption_mode="burn",
                                 caption_model="qwen3-asr-1.7b-q4-k-m", translate=True,
                                 translation_model="index-translate-9b-q4-k-m",
-                                target_languages=("ja", "zh-Hant"), bilingual_language="zh-Hant")
+                                target_languages=("ja", "zh-Hant"), bilingual_language="zh-Hant",
+                                burn_box=True, burn_outline=3, burn_shadow=2,
+                                burn_box_color="#204040", burn_box_opacity=65)
     store.set_preference("settings", settings.to_dict())
     window = MainWindow(store)
     window.destination.setText(str(OUTPUT / "輸出影片"))
@@ -78,6 +75,12 @@ def main():
         for index in range(window.tabs.count()):
             window.tabs.setCurrentIndex(index)
             capture(window, f"{size}-page-{index}")
+        for page, filters, name in ((window.library, window.library.filters, "library"),
+                                     (window.history.parentWidget(), window.history_filters, "history")):
+            window.tabs.setCurrentWidget(page)
+            filters.panel.show()
+            capture(window, f"{size}-{name}-filters")
+            filters.panel.hide()
         window.tabs.setCurrentIndex(0)
         window.saved_lists_button.setChecked(True)
         app.processEvents()
@@ -100,6 +103,10 @@ def main():
             scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
             capture(window, f"{size}-settings-{index}-bottom")
             scroll.verticalScrollBar().setValue(0)
+        window.settings_panel.pages.setCurrentIndex(1)
+        scroll = window.settings_panel.pages.widget(1)
+        scroll.ensureWidgetVisible(window.settings_panel.vram_budget, 20, 90)
+        capture(window, f"{size}-memory-controls")
         window.tabs.setCurrentWidget(window.model_library)
         for index in range(window.model_library.tabs.count()):
             window.model_library.tabs.setCurrentIndex(index)
@@ -111,6 +118,22 @@ def main():
     lists_editor.show()
     capture(lists_editor, "saved-list-editor")
     lists_editor.close()
+    refresh_dialog = PlaylistUpdateDialog(store, identifier, window, preview_items=window.checked_preview_items())
+    refresh_dialog.items = [window.items[0], {**window.items[1], "url": "https://youtu.be/new-entry"}]
+    refresh_dialog.fetched_urls = ["https://youtube.com/playlist?list=example"]
+    refresh_dialog.complete = True
+    refresh_dialog.review()
+    refresh_dialog.show()
+    capture(refresh_dialog, "playlist-update-review")
+    refresh_dialog.use_preview_button.click()
+    capture(refresh_dialog, "playlist-preview-comparison")
+    refresh_dialog.close()
+    window.tabs.setCurrentWidget(window.library)
+    window.library.filters.panel.show()
+    capture(window, "library-filters")
+    window.tabs.setCurrentWidget(window.history.parentWidget())
+    window.history_filters.panel.show()
+    capture(window, "history-filters")
     save_dialog = SaveListDialog(True, "Favorites · 最愛", window)
     save_dialog.show()
     capture(save_dialog, "save-list-dialog")

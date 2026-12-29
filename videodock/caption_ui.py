@@ -19,39 +19,52 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
-    QTableWidget,
     QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from . import dependencies
 from .caption_models import catalog, is_ready, model_path, model_spec, storage_folder
 from .captions import validate_cues
+from .i18n import texts, tr
+from .icons import INK, LILAC, decorate, icon
+from .layouts import TableLayout, panel_store
 from .model_ui import model_state
+from .table_order import RowOrder
+from .widgets import EmptyStateTable
 
 
 class ModelLibrary(QWidget):
-    def __init__(self, store, controller, use_model, parent=None):
+    def __init__(self, store, controller, use_model, parent=None, *, deferred=False):
         super().__init__(parent)
         self.store, self.controller, self.use_model = store, controller, use_model
+        self.ready = False
+        if not deferred:
+            self.build()
+
+    def build(self):
+        store, controller = self.store, self.controller
         self.setObjectName("modelLibrary")
         layout = QVBoxLayout(self)
-        note = QLabel(
-            "Install models here, then choose them in Download settings. Use applies an installed model to your shared settings. "
-            "Downloads are verified and run locally after installation."
-        )
-        note.setWordWrap(True)
-        layout.addWidget(note)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
         folder = QHBoxLayout()
-        folder.addWidget(QLabel("Model storage"))
+        folder.addWidget(QLabel(tr("Model storage")))
         self.folder = QLineEdit(str(storage_folder(store)))
         self.folder.setReadOnly(True)
         folder.addWidget(self.folder, 1)
-        choose = QPushButton("Choose folder…")
+        choose = decorate(QPushButton(tr("Choose folder…")), "folder")
         choose.clicked.connect(self.choose_folder)
         folder.addWidget(choose)
         layout.addLayout(folder)
+        note = QLabel(tr("Downloads are verified and run locally. Sizes show storage space. Select Use to apply a model to new jobs."
+                         if dependencies.local_models_available() else
+                         "Lightweight setup. Run setup.ps1 or use the full build to run speech and translation models."))
+        note.setWordWrap(True)
+        note.setObjectName("muted")
+        layout.addWidget(note)
         self.tabs = QTabWidget()
         groups = {}
         for task, title in [
@@ -63,8 +76,11 @@ class ModelLibrary(QWidget):
             scroll.setWidgetResizable(True)
             body = QWidget()
             rows = QVBoxLayout(body)
+            rows.setContentsMargins(0, 0, 6, 0)
+            rows.setSpacing(10)
             scroll.setWidget(body)
-            self.tabs.addTab(scroll, title)
+            glyph = {"speech": "captions", "translation": "translate", "alignment": "pulse"}[task]
+            self.tabs.addTab(scroll, icon(glyph, LILAC, 16), tr(title))
             groups[task] = rows
         layout.addWidget(self.tabs)
         self.controls = {}
@@ -74,26 +90,28 @@ class ModelLibrary(QWidget):
             card.setObjectName("card")
             rows.addWidget(card)
             rows = QVBoxLayout(card)
-            rows.setContentsMargins(16, 14, 16, 14)
-            rows.setSpacing(10)
+            rows.setContentsMargins(16, 12, 16, 12)
+            rows.setSpacing(6)
             identifier = spec["id"]
-            title = QLabel(
-                f"<b>{spec['title']}</b> · {spec['languages']} · {spec['license']}"
-            )
+            heading = QHBoxLayout()
+            title = QLabel(spec["title"])
+            title.setTextFormat(Qt.TextFormat.PlainText)
             title.setWordWrap(True)
             title.setObjectName("modelTitle")
-            rows.addWidget(title)
-            package = ""
+            heading.addWidget(title, 1)
+            size = QLabel(f"{spec['bytes'] / 1024**3:,.2f} GiB")
+            size.setToolTip(tr("{0:,} bytes", spec["bytes"]))
+            size.setObjectName("keycap")
+            heading.addWidget(size)
+            rows.addLayout(heading)
+            metadata = [tr(spec["languages"]), spec["license"]]
             if spec.get("format"):
                 precision = "Full precision (BF16)" if spec["precision"] == "bf16" else "4-bit (Q4_K_M)"
-                package = f"{precision} · {spec['format']} · {spec['external_runtime']}\n"
-            details = QLabel(
-                f"{package}{spec['guidance']} · {spec['bytes']:,} bytes "
-                f"({spec['bytes'] / 1024**3:,.2f} GiB)\n"
-                "Package sizes describe storage, not memory use."
-            )
+                metadata.extend((tr(precision), spec["format"], spec["external_runtime"]))
+            details = QLabel(" · ".join(metadata) + "\n" + tr(spec["guidance"]))
+            details.setTextFormat(Qt.TextFormat.PlainText)
             details.setObjectName("muted")
-            details.setToolTip(f"{spec['repository']} @ {spec['revision']}")
+            details.setToolTip(tr('{0} @ {1}', spec['repository'], spec['revision']))
             details.setWordWrap(True)
             details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             rows.addWidget(details)
@@ -101,50 +119,59 @@ class ModelLibrary(QWidget):
             state.setObjectName("modelStatus")
             state.setTextFormat(Qt.TextFormat.PlainText)
             state.setWordWrap(True)
-            rows.addWidget(state)
             bar = QProgressBar()
             rows.addWidget(bar)
             actions = QHBoxLayout()
-            download = QPushButton("Download")
+            actions.addWidget(state, 1)
+            download = decorate(QPushButton(tr("Download")), "downloads", INK)
             download.setObjectName("primary")
             download.clicked.connect(lambda _, key=identifier: controller.start_model_download(key))
-            repair = QPushButton("Repair / retry")
+            repair = QPushButton(tr("Repair / retry"))
             repair.clicked.connect(lambda _, key=identifier: controller.start_model_download(key))
-            cancel = QPushButton("Cancel download")
+            cancel = QPushButton(tr("Cancel download"))
             cancel.clicked.connect(lambda _, key=identifier: controller.cancel_model_download(key))
-            use = QPushButton("Use")
+            use = decorate(QPushButton(tr("Use")), "check", INK)
+            use.setObjectName("primary")
             if spec.get("download_only", False):
-                use.setToolTip("This package can be downloaded, but its inference runtime is not bundled.")
+                use.setToolTip(tr("This package can be downloaded, but its inference runtime is not bundled."))
             use.clicked.connect(lambda _, key=identifier: self.select_model(key))
-            open_folder = QPushButton("Open folder")
+            open_folder = decorate(QPushButton(tr("Open folder")), "folder")
             open_folder.clicked.connect(lambda _, key=identifier: self.open_folder(key))
-            remove = QPushButton("Remove")
+            remove = QPushButton(tr("Remove"))
             remove.clicked.connect(lambda _, key=identifier: self.remove(key))
-            for control in [download, repair, cancel, use, open_folder, remove]:
+            for control in (remove, repair, open_folder, cancel, download, use):
                 actions.addWidget(control)
-            actions.addStretch()
             rows.addLayout(actions)
             self.controls[identifier] = (state, bar, download, repair, cancel, use, remove, open_folder)
         for rows in groups.values():
             rows.addStretch()
         controller.models_changed.connect(self.refresh)
-        controller.changed.connect(self.refresh)
+        controller.changed.connect(self._check_usage)
+        self.ready = True
         self.refresh()
 
+    def _check_usage(self):
+        if self._caption_id != self.controller.caption_id:
+            self.refresh()
+
     def refresh(self):
+        self._caption_id = self.controller.caption_id
+        in_use_models = self.controller.models_in_use()
         root = storage_folder(self.store)
+        available = dependencies.local_models_available()
         for spec in catalog():
             key = spec["id"]
             state, bar, download, repair, cancel, use, remove, open_folder = self.controls[key]
             installed = is_ready(root, spec)
             busy = key in self.controller.model_workers
-            in_use = self.controller.model_in_use(key)
+            in_use = key in in_use_models
             progress = self.controller.model_states.get(key, {})
-            text = model_state(root, spec, self.controller.model_workers, self.controller.model_states)
+            text = model_state(root, spec, self.controller.model_workers, self.controller.model_states,
+                               installed=installed)
             state.setText(
-                f"{text}" + (f"\n{progress['message']}" if progress.get("message") else "")
+                tr(text) + (f"\n{progress['message']}" if progress.get("message") else "")
             )
-            state.setToolTip(f"Installed revision: {spec['revision'] if installed else '—'}\nStorage: {model_path(root, spec)}")
+            state.setToolTip(tr('Installed revision: {0}\nStorage: {1}', spec['revision'] if installed else '—', model_path(root, spec)))
             ready = installed and not busy
             if state.property("ready") != ready:
                 state.setProperty("ready", ready)
@@ -155,19 +182,27 @@ class ModelLibrary(QWidget):
             bar.setVisible(busy or text == "Retry / resume")
             bar.setFormat("%p%")
             download.setText(
-                "Downloading…" if busy else "Resume download" if text == "Retry / resume" else "Download"
+                tr("Downloading…" if busy else "Resume download" if text == "Retry / resume" else "Download")
             )
-            download.setEnabled(not installed and not busy and not in_use)
-            repair.setEnabled(not busy and not in_use)
+            download.setEnabled(available and not installed and not busy and not in_use)
+            repair.setEnabled(available and not busy and not in_use)
             cancel.setEnabled(busy)
-            use.setEnabled(installed and not busy and not spec.get("download_only", False))
+            use.setEnabled(available and ready and not spec.get("download_only", False))
+            if not available:
+                for control in (download, repair, use):
+                    control.setToolTip(tr(dependencies.LOCAL_MODELS_NOTICE))
             open_folder.setEnabled(installed and not busy)
-            remove.setEnabled(
-                not busy and not in_use and ((root / key).exists() or (root / ".staging" / key).exists())
-            )
+            has_files = installed or (root / key).exists() or (root / ".staging" / key).exists()
+            remove.setEnabled(has_files and not busy and not in_use)
+            download.setVisible(not installed and not busy)
+            cancel.setVisible(busy)
+            repair.setVisible(has_files and not busy and text != "Retry / resume")
+            open_folder.setVisible(ready)
+            remove.setVisible(has_files and not busy)
+            use.setVisible(ready)
 
     def select_model(self, key):
-        if not is_ready(storage_folder(self.store), model_spec(key)):
+        if not dependencies.local_models_available() or not is_ready(storage_folder(self.store), model_spec(key)):
             return
         self.use_model(key)
 
@@ -181,18 +216,18 @@ class ModelLibrary(QWidget):
         try:
             self.controller.remove_model(key)
         except (ValueError, OSError) as exc:
-            QMessageBox.warning(self, "Cannot remove model", str(exc))
+            QMessageBox.warning(self, tr("Cannot remove model"), tr(str(exc)))
         self.refresh()
 
     def choose_folder(self):
         if self.controller.caption_id or self.controller.model_workers:
             QMessageBox.information(
                 self,
-                "Model storage in use",
-                "Wait for model downloads and captioning to finish before changing storage.",
+                tr("Model storage in use"),
+                tr("Wait for model downloads and captioning to finish before changing storage."),
             )
             return
-        selected = QFileDialog.getExistingDirectory(self, "Choose model storage", self.folder.text())
+        selected = QFileDialog.getExistingDirectory(self, tr("Choose model storage"), self.folder.text())
         if selected:
             self.store.set_preference("model_folder", str(Path(selected).resolve()))
             self.controller.model_states.clear()
@@ -205,7 +240,7 @@ class ModelManager(QDialog):
 
     def __init__(self, store, controller, use_model, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Models")
+        self.setWindowTitle(tr("Models"))
         self.resize(960, 720)
         layout = QVBoxLayout(self)
 
@@ -225,12 +260,12 @@ class ModelManager(QDialog):
 class CaptionEditor(QDialog):
     def __init__(self, job, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Correct captions — " + job["title"])
+        self.setWindowTitle(tr("Correct captions — " + job["title"]))
         self.resize(1050, 680)
         self.job = job
         layout = QVBoxLayout(self)
         note = QLabel(
-            "Edit source text, timing, or cue language overrides. Source edits mark translations stale. Manual target edits survive regeneration. Re-export preserves prior files."
+            tr("Edit source text, timing, or cue language overrides. Source edits mark translations stale. Manual target edits survive regeneration. Re-export preserves prior files.")
         )
         note.setWordWrap(True)
         layout.addWidget(note)
@@ -254,12 +289,13 @@ class CaptionEditor(QDialog):
                 continue
             cues = json.loads(path.read_text(encoding="utf-8"))
             self.original[track["language"]] = cues
-            table = QTableWidget(len(cues), 6)
+            table = EmptyStateTable(len(cues), 6)
+            table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
             table.verticalHeader().setVisible(False)
             table.verticalHeader().setDefaultSectionSize(56)
             table.setAlternatingRowColors(True)
             table.setHorizontalHeaderLabels(
-                ["Start", "End", "Cue source language", "Source text", "Text", "Readability"]
+                texts(["Start", "End", "Cue source language", "Source text", "Text", "Readability"])
             )
             table.setEditTriggers(
                 QAbstractItemView.EditTrigger.DoubleClicked | QAbstractItemView.EditTrigger.EditKeyPressed
@@ -286,11 +322,16 @@ class CaptionEditor(QDialog):
                 ]
                 for col, value in enumerate(values):
                     item = QTableWidgetItem(str(value))
+                    item.setData(Qt.ItemDataRole.UserRole, row)
                     if col in {3, 5} or (track["role"] == "target" and col in {0, 1, 2}):
                         item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                     table.setItem(row, col, item)
             self.tables[track["language"]] = (table, track["role"])
-            self.tabs.addTab(table, track["language"] + " · " + track["status"])
+            store = panel_store(parent)
+            TableLayout(table, store, "caption_editor", normal_height=56)
+            order = RowOrder(table, store, "caption_editor_" + track["language"])
+            order.reset()
+            self.tabs.addTab(table, tr(track["language"] + " · " + track["status"]))
         self.table = next(iter(self.tables.values()))[0]
         layout.addWidget(self.tabs)
         self.error = QLabel()
@@ -299,7 +340,7 @@ class CaptionEditor(QDialog):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
-        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Re-export")
+        buttons.button(tr(QDialogButtonBox.StandardButton.Save)).setText(tr("Re-export"))
         buttons.accepted.connect(self.validate)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -310,7 +351,7 @@ class CaptionEditor(QDialog):
             cues = []
             for row in range(table.rowCount()):
                 cue = {
-                    **self.original[language][row],
+                    **self.original[language][table.item(row, 0).data(Qt.ItemDataRole.UserRole)],
                     "start": float(table.item(row, 0).text()),
                     "end": float(table.item(row, 1).text()),
                     "text": table.item(row, 4).text(),
@@ -325,7 +366,7 @@ class CaptionEditor(QDialog):
                     else:
                         cue.pop("language", None)
                 cues.append(cue)
-            result[language] = cues
+            result[language] = sorted(cues, key=lambda cue: (cue["start"], cue["end"]))
         return result
 
     def validate(self):

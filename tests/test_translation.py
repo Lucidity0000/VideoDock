@@ -172,6 +172,28 @@ def test_import_waits_only_for_translation_model_and_preserves_source(tmp_path):
     assert list((tmp_path / "out").glob("*.en.srt"))
 
 
+def test_lightweight_keeps_source_and_reuses_targets_after_full_translation(tmp_path, monkeypatch):
+    from videodock import dependencies
+
+    job = imported_job(tmp_path, targets=("ja",))
+    models, calls, events = tmp_path / "models", [], []
+    fake_translation(monkeypatch, calls)
+    monkeypatch.setattr(dependencies, "local_models_available", lambda: False)
+    with pytest.raises(WaitingForModel, match="full build") as exc:
+        CaptionEngine().generate(job, models, threading.Event(), events.append)
+    assert exc.value.model_id == "m2m100-418m" and not calls
+    original = next((tmp_path / "out").glob("*.en.srt"))
+    original_data = original.read_bytes()
+    monkeypatch.setattr(dependencies, "local_models_available", lambda: True)
+    CaptionEngine().generate(job, models, threading.Event(), events.append)
+    assert calls and events[-1]["type"] == "completed"
+    calls.clear()
+    monkeypatch.setattr(dependencies, "local_models_available", lambda: False)
+    CaptionEngine().generate(job, models, threading.Event(), events.append)
+    assert events[-1]["type"] == "completed" and not calls
+    assert original.read_bytes() == original_data
+
+
 def test_edit_invalidates_targets_preserves_manual_and_bilingual(tmp_path, monkeypatch):
     job = imported_job(tmp_path, bilingual_language="zh-Hant")
     calls = []

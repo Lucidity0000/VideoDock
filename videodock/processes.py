@@ -43,8 +43,9 @@ def run_lines(
     *,
     cwd=None,
     timeout: float | None = None,
+    timeout_until: str | None = None,
 ) -> None:
-    """Drain output continuously, with responsive cancellation even during silent subprocesses."""
+    """Allow an optional startup deadline without limiting the rest of a transfer."""
     if cancel.is_set():
         raise Cancelled()
     options = subprocess_flags()
@@ -95,7 +96,9 @@ def run_lines(
                 continue
             if line is None:
                 break
-            if not line.startswith(("VD_PROGRESS:", "VD_FILE:")) and len(line) < 4000:
+            if timeout_until and line.startswith(timeout_until):
+                timeout = None
+            if not line.startswith(("VD_PROGRESS:", "VD_FILE:", "VD_METADATA:")) and len(line) < 4000:
                 tail.append(line)
             on_line(line)
         code = process.wait(timeout=5)

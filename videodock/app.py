@@ -5,6 +5,9 @@ import sys
 
 
 def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "cli":
+        from .cli import main as cli_main
+        return cli_main(sys.argv[2:])
     if "--worker" in sys.argv:
         from .worker import main as worker_main
 
@@ -32,16 +35,6 @@ def main() -> int:
     application.setApplicationName("VideoDock")
     application.setOrganizationName("VideoDock")
     application.setStyle("Fusion")
-    if arguments.smoke_test and sys.platform == "win32":
-        import os
-        from pathlib import Path
-
-        from PySide6.QtGui import QFontDatabase
-
-        # The offscreen Windows plugin has no system font discovery of its own.
-        font = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "segoeui.ttf"
-        if font.is_file():
-            QFontDatabase.addApplicationFont(str(font))
     root = data_directory()
     root.mkdir(parents=True, exist_ok=True)
     lock = QLockFile(str(root / "instance.lock"))
@@ -71,6 +64,9 @@ def main() -> int:
                 folder = Path(arguments.smoke_test).resolve()
                 folder.mkdir(parents=True, exist_ok=True)
                 window.grab().save(str(folder / "window.png"))
+                sidebar = window.shell.sidebar
+                icons_ready = (not sidebar.logo.pixmap().isNull() and not window.preview.empty_art.pixmap().isNull()
+                               and all(not button.icon().isNull() for button in sidebar.group.buttons()))
                 page_names = []
                 for index in range(window.tabs.count()):
                     window.tabs.setCurrentIndex(index)
@@ -142,7 +138,7 @@ def main() -> int:
                 bulk.grab().save(str(folder / "bulk-settings.png"))
                 bulk.apply_all_button.click()
                 assert all(job["settings"]["height"] == 480 for job in store.jobs())
-                assert window.preview.columnCount() == 5
+                assert window.preview.columnCount() == 6
                 assert window.queue.horizontalHeaderItem(7).text() == "Settings"
                 assert window.queue.item(0, 7).text() == "Custom"
                 window.controller.pause_jobs(identifiers)
@@ -184,6 +180,7 @@ def main() -> int:
                             "resources": str(resource_directory()),
                             "worker": worker_command(),
                             "tabs": window.tabs.count(),
+                            "icons_ready": icons_ready,
                             "page_names": page_names,
                             "queue_names": [window.queue_tabs.tabText(i).split(" (")[0] for i in range(window.queue_tabs.count())],
                             "open_destination": window.open_destination_button.text(),
@@ -193,6 +190,7 @@ def main() -> int:
                             "settings_tabs": settings_tabs,
                             "model_tabs": model_tabs,
                             "use_enabled": use_enabled,
+                            "model_download_enabled": any(row[2].isEnabled() for row in manager.controls.values()),
                             "selections": selections,
                             "saved_lists": {"name": store.saved_list(saved_id)["name"],
                                             "remaining_entries": len(window.items), "added_from_other_link": True,

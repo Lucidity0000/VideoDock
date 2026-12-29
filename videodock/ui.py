@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QItemSelectionModel, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QPixmap
-from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
+from PySide6.QtCore import QObject, QSignalBlocker, Qt, QThreadPool, QTimer, QUrl, Signal, Slot
+from PySide6.QtGui import QAction, QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -17,40 +16,63 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMainWindow,
     QMenu,
     QMessageBox,
     QPlainTextEdit,
-    QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
+    QSplitter,
     QTableWidget,
-    QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
     QWidget,
+    QWidgetAction,
 )
 
-from . import __version__
+from . import __version__, dependencies
 from .caption_models import model_spec, storage_folder, task_models
 from .caption_ui import CaptionEditor, ModelLibrary
 from .controller import QueueController, WorkerProcess
 from .dependencies import dependency_report
+from .i18n import configure, texts, tr
+from .icons import INK, LILAC, MUTED, decorate, icon
+from .layouts import CollapsiblePane, TableLayout
+from .library import matches_record
+from .library_ui import LibraryPage, SearchFilters
+from .link_input import DownloadSurface, LinkInput
 from .media import check_destination
 from .model_ui import refresh_download, refresh_selector
-from .models import ACTIVE, PENDING, DownloadSettings, parse_intervals, parse_urls
-from .saved_lists_ui import SavedListEditor, SaveListDialog
+from .models import (
+    ACTIVE,
+    PENDING,
+    DownloadSettings,
+    canonical_url,
+    parse_intervals,
+    parse_urls,
+    validate_url,
+)
+from .players import PlayerControls
+from .preview_ui import PreviewRows
+from .queue_page import QueuePage
+from .queue_table import STAGES, QueueTable, settings_indicator
+from .resources import ResourceMonitor
+from .saved_lists_ui import PlaylistUpdateDialog, SavedListEditor, SaveListDialog
+from .shell import WindowShell, shortcut
 from .store import Store
-from .theme import ASSETS, STYLE, apply_palette, status_color
+from .table_order import RowOrder
+from .theme import STYLE, apply_palette, status_color
 from .translation_ui import TranslationPanel
-from .widgets import EmptyStateTable
+from .widgets import ElidedLabel, EmptyStateTable, duration_text, run_dialog
 
 
 def label(text: str, name: str = "") -> QLabel:
-    result = QLabel(text)
+    result = QLabel(tr(text))
     result.setTextFormat(Qt.TextFormat.PlainText)
     if name:
         result.setObjectName(name)
@@ -58,38 +80,39 @@ def label(text: str, name: str = "") -> QLabel:
     return result
 
 
-def button(text: str, callback, primary=False) -> QPushButton:
-    result = QPushButton(text)
+def button(text: str, callback, primary=False, *, glyph="", style="") -> QPushButton:
+    result = QPushButton(tr(text))
     result.setCursor(Qt.CursorShape.PointingHandCursor)
-    if primary:
-        result.setObjectName("primary")
+    if primary or style:
+        result.setObjectName("primary" if primary else style)
+    if glyph:
+        decorate(result, glyph, INK if primary else LILAC if style == "secondary" else MUTED)
     result.clicked.connect(callback)
     return result
 
 
+def playlist_picker(name: str) -> QComboBox:
+    """Keep a long playlist title from setting the minimum width of Downloads."""
+    picker = QComboBox()
+    picker.setAccessibleName(tr(name))
+    picker.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+    picker.setMinimumContentsLength(8)
+    return picker
+
+
 def table(headers: list[str]) -> QTableWidget:
     result = EmptyStateTable(0, len(headers))
-    result.setHorizontalHeaderLabels(headers)
+    result.setHorizontalHeaderLabels(texts(headers))
     result.setAlternatingRowColors(True)
     result.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
     result.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
     result.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     result.setShowGrid(False)
+    result.setWordWrap(False)
     result.verticalHeader().setVisible(False)
     result.verticalHeader().setDefaultSectionSize(39)
     result.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
     return result
-
-
-def duration_text(value) -> str:
-    if value is None:
-        return "—"
-    seconds = int(value)
-    return (
-        f"{seconds // 3600}:{seconds // 60 % 60:02d}:{seconds % 60:02d}"
-        if seconds >= 3600
-        else f"{seconds // 60}:{seconds % 60:02d}"
-    )
 
 
 class SettingsPanel(QFrame):
@@ -112,13 +135,13 @@ class SettingsPanel(QFrame):
             ("mp3", "MP3 · audio"),
             ("m4a", "M4A · audio"),
         ]:
-            self.format.addItem(description, fmt)
+            self.format.addItem(tr(description), fmt)
         self.height = QComboBox()
         for height in [0, 4320, 2160, 1440, 1080, 720, 480, 360, 240, 144]:
-            self.height.addItem("Best available" if not height else f"{height}p", height)
+            self.height.addItem(tr("Best available" if not height else f"{height}p"), height)
         self.bitrate = QComboBox()
         for bitrate in [96, 128, 192, 256, 320]:
-            self.bitrate.addItem(f"{bitrate} kbps", bitrate)
+            self.bitrate.addItem(tr('{0} kbps', bitrate), bitrate)
         self.mode = QComboBox()
         for value, title in [
             ("none", "No captions"),
@@ -126,54 +149,66 @@ class SettingsPanel(QFrame):
             ("embed", "Embed + save separate files"),
             ("burn", "Burn into video + save files"),
         ]:
-            self.mode.addItem(title, value)
+            self.mode.addItem(tr(title), value)
         self.source = QComboBox()
-        self.source.addItem("Creator-provided", "creator")
-        self.source.addItem("Automatic (YouTube)", "auto")
-        self.source.addItem("Local model", "local")
-        self.source.addItem("YouTube creator → local fallback", "fallback_creator")
-        self.source.addItem("YouTube automatic → local fallback", "fallback_auto")
-        self.source.addItem("Off", "off")
-        self.source.addItem("Imported SRT/VTT", "import")
+        self.source.addItem(tr("Creator-provided"), "creator")
+        self.source.addItem(tr("Automatic (YouTube)"), "auto")
+        self.source.addItem(tr("Local model"), "local")
+        self.source.addItem(tr("YouTube creator → local fallback"), "fallback_creator")
+        self.source.addItem(tr("YouTube automatic → local fallback"), "fallback_auto")
+        self.source.addItem(tr("Off"), "off")
+        self.source.addItem(tr("Imported SRT/VTT"), "import")
         self.local_model = QComboBox()
         for spec in task_models("speech", usable_only=True):
-            self.local_model.addItem(spec["title"], spec["id"])
+            self.local_model.addItem(tr(spec["title"]), spec["id"])
         self.alignment_model = QComboBox()
-        self.alignment_model.addItem("Off · model timestamps / estimated timing", "")
+        self.alignment_model.addItem(tr("Off · model timestamps / estimated timing"), "")
         for spec in task_models("alignment", usable_only=True):
-            self.alignment_model.addItem(spec["title"], spec["id"])
+            self.alignment_model.addItem(tr(spec["title"]), spec["id"])
         self.spoken = QComboBox()
         self.spoken.setEditable(True)
-        self.spoken.addItems(["auto", "en", "zh", "ja", "ko", "es", "fr", "de", "it", "pt", "ru", "ar", "hi"])
+        self.spoken.addItems(texts(["auto", "en", "zh", "ja", "ko", "es", "fr", "de", "it", "pt", "ru", "ar", "hi"]))
         self.device = QComboBox()
-        self.device.addItem("CPU", "cpu")
-        self.device.addItem("NVIDIA GPU · CUDA", "cuda")
+        self.device.addItem(tr("CPU"), "cpu")
+        self.device.addItem(tr("NVIDIA GPU · CUDA"), "cuda")
+        self.offload = QComboBox()
+        self.offload.addItem(tr("Automatic · GPU, then RAM / disk"), "auto")
+        self.offload.addItem(tr("GPU only · no weight offloading"), "gpu_only")
+        self.gpu_layers = QSpinBox()
+        self.gpu_layers.setRange(-1, 999)
+        self.gpu_layers.setSpecialValueText(tr("Automatic"))
+        self.vram_budget, self.ram_budget = QSpinBox(), QSpinBox()
+        for control in (self.vram_budget, self.ram_budget):
+            control.setRange(0, 1048576)
+            control.setSpecialValueText(tr("Automatic"))
+            control.setSuffix(tr(" MiB"))
+            control.setSingleStep(256)
         for combo in [self.source, self.local_model, self.spoken, self.device]:
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(14)
-        self.cpu_fallback = QCheckBox("Use CPU if GPU is unavailable")
+        self.cpu_fallback = QCheckBox(tr("Use CPU if GPU is unavailable"))
         self.fallback_model = QComboBox()
-        self.fallback_model.addItem("Off · report failed speech segments", "")
+        self.fallback_model.addItem(tr("Off · report failed speech segments"), "")
         for spec in task_models("speech", usable_only=True):
-            self.fallback_model.addItem(spec["title"], spec["id"])
+            self.fallback_model.addItem(tr(spec["title"]), spec["id"])
         self.retry_checks = {}
         for key, title in (("network", "Connection failures / timeouts"), ("rate_limit", "HTTP 429 rate limits"), ("server", "HTTP 500 / 502 / 503 / 504")):
-            self.retry_checks[key] = QCheckBox(title)
+            self.retry_checks[key] = QCheckBox(tr(title))
         self.retry_limit = QSpinBox()
         self.retry_limit.setRange(0, 10)
         self.retry_delay = QSpinBox()
         self.retry_delay.setRange(1, 3600)
-        self.retry_delay.setSuffix(" seconds")
+        self.retry_delay.setSuffix(tr(" seconds"))
         self.line_length = QSpinBox()
         self.line_length.setRange(20, 100)
         self.cue_duration = QSpinBox()
         self.cue_duration.setRange(2, 15)
-        self.cue_duration.setSuffix(" seconds")
+        self.cue_duration.setSuffix(tr(" seconds"))
         self.language = QComboBox()
         self.language.setEditable(True)
-        self.language.addItem("en")
+        self.language.addItem(tr("en"))
         self.language.setToolTip(
-            "Exact source language code. Inspect a selected video to see available languages."
+            tr("Exact source language code. Inspect a selected video to see available languages.")
         )
         self.chinese = QComboBox()
         for text, value in [
@@ -181,56 +216,55 @@ class SettingsPanel(QFrame):
             ("Simplified Chinese · 简体", "zh-Hans"),
             ("Traditional Chinese · 繁體", "zh-Hant"),
         ]:
-            self.chinese.addItem(text, value)
+            self.chinese.addItem(tr(text), value)
         self.caption_format = QComboBox()
-        self.caption_format.addItems(["SRT", "VTT"])
-        self.convert = QCheckBox("Convert incompatible streams")
-        self.convert.setToolTip("FFmpeg encodes incompatible codecs. This can take longer than downloading.")
+        self.caption_format.addItems(texts(["SRT", "VTT"]))
+        self.convert = QCheckBox(tr("Convert incompatible streams"))
+        self.convert.setToolTip(tr("FFmpeg encodes incompatible codecs. This can take longer than downloading."))
         self.convert.setChecked(settings.allow_conversion)
         self.template = QLineEdit(settings.filename_template)
-        self.template.setToolTip("Filename only; include %(id)s. Example: %(title).160s [%(id)s]")
+        self.template.setToolTip(tr("Filename only; include %(id)s. Example: %(title).160s [%(id)s]"))
         media, form = self._page("Media", "Output format and filenames")
         self._rows(form, [("Format", self.format), ("Resolution limit", self.height),
                           ("Audio quality", self.bitrate), ("Filename", self.template)])
-        form.addRow("", self.convert)
-        form.addRow("", label("Audio downloads save captions as separate files.", "muted"))
-        form.addRow(label("Automatic retries (initially off)", "section"))
+        form.addRow(tr(""), self.convert)
+        form.addRow(tr(""), label(tr("Audio downloads save captions as separate files."), "muted"))
+        form.addRow(label(tr("Automatic retries (initially off)"), "section"))
         for control in self.retry_checks.values():
-            form.addRow("", control)
+            form.addRow(tr(""), control)
         self._rows(form, [("Maximum retries per stage", self.retry_limit), ("Initial delay (exponential backoff)", self.retry_delay)])
         captions, form = self._page("Captions", "Source and subtitle files")
         self._rows(form, [("Captions", self.mode), ("Caption source", self.source),
                           ("YouTube language", self.language), ("Caption file", self.caption_format),
                           ("Chinese script", self.chinese)])
-        form.addRow(label("Local speech recognition", "section"))
+        form.addRow(label(tr("Local speech recognition"), "section"))
         self._rows(form, [("Speech model", self.local_model)])
-        self.model_status = label("", "modelStatus")
-        self.download_button = button(
-            "Download selected model", lambda: self.download_model.emit(self.local_model.currentData())
-        )
-        form.addRow("", self._model_row(self.model_status, self.download_button))
+        self.model_status = label(tr(""), "modelStatus")
+        self.download_button = button(tr("Download selected model"), self._download_speech)
+        form.addRow(tr(""), self._model_row(self.model_status, self.download_button))
         self._rows(form, [("Word alignment", self.alignment_model)])
-        self.alignment_status = label("", "modelStatus")
-        self.alignment_download = button(
-            "Download selected model", lambda: self.download_model.emit(self.alignment_model.currentData())
-        )
-        form.addRow("", self._model_row(self.alignment_status, self.alignment_download))
+        self.alignment_status = label(tr(""), "modelStatus")
+        self.alignment_download = button(tr("Download selected model"), self._download_alignment)
+        form.addRow(tr(""), self._model_row(self.alignment_status, self.alignment_download))
         self._rows(form, [("Spoken language", self.spoken), ("Inference device", self.device)])
-        form.addRow("", self.cpu_fallback)
+        form.addRow(tr(""), self.cpu_fallback)
+        form.addRow(label(tr("Model memory placement"), "section"))
+        self._rows(form, [("GPU offloading", self.offload), ("Index GGUF GPU layers", self.gpu_layers),
+                          ("VRAM placement budget", self.vram_budget), ("RAM weight budget", self.ram_budget)])
+        form.addRow(tr(""), label(tr("Original-weight models use GPU/RAM budgets for weight placement. Index GGUF supports automatic VRAM fitting or an explicit layer count (0 uses CPU). RAM budget applies only to original weights. Whisper, M2M100 and Qwen GGUF use their selected device without these placement controls. Budgets leave runtime overhead and are not process memory limits."), "muted"))
         self._rows(form, [("Failed segment fallback", self.fallback_model)])
-        form.addRow("", label("Retries only failed 30-second speech segments with the selected installed model. Completed segments are checkpointed. No model is downloaded automatically.", "muted"))
-        form.addRow("", label("Install and select models on the Models page. ARK needs an explicit spoken language for translation or alignment.", "muted"))
-        form.addRow(label("Cue timing and readability", "section"))
+        form.addRow(tr(""), label(tr("Retries only failed 30-second speech segments with the selected installed model. Completed segments are checkpointed. No model is downloaded automatically."), "muted"))
+        form.addRow(tr(""), label(tr("Install and select models on the Models page. ARK needs an explicit spoken language for translation or alignment."), "muted"))
+        form.addRow(label(tr("Cue timing and readability"), "section"))
         self._rows(form, [("Characters per line", self.line_length), ("Maximum cue duration", self.cue_duration)])
-        self.availability = label("Inspect a video to see available resolutions and captions.", "muted")
-        form.addRow("", self.availability)
+        self.availability = label(tr("Inspect a video to see available resolutions and captions."), "muted")
+        form.addRow(tr(""), self.availability)
         self.translation_panel = TranslationPanel()
-        self.translation_panel.download_model.connect(self.download_model.emit)
+        self.translation_panel.download_model.connect(self.download_model)
         self.translation_panel.enabled.toggled.connect(self._translation_changed)
         self._add_page(self.translation_panel, "Translation")
         self._add_page(self.translation_panel.style_panel, "Subtitle style")
         self.details: dict | None = None
-        self.preferred_language = settings.caption_language
         self.load(settings)
         self.format.currentIndexChanged.connect(self._enabled)
         self.mode.currentIndexChanged.connect(self._enabled)
@@ -244,11 +278,19 @@ class SettingsPanel(QFrame):
         self._enabled()
         self._languages()
 
+    @Slot()
+    def _download_speech(self):
+        self.download_model.emit(self.local_model.currentData())
+
+    @Slot()
+    def _download_alignment(self):
+        self.download_model.emit(self.alignment_model.currentData())
+
     @staticmethod
     def _rows(form, rows):
         for title, control in rows:
-            form.addRow(title, control)
-            control.setAccessibleName(title)
+            form.addRow(tr(title), control)
+            control.setAccessibleName(tr(title))
             if isinstance(control, QComboBox):
                 control.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
                 control.setMinimumContentsLength(16)
@@ -265,13 +307,14 @@ class SettingsPanel(QFrame):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(body)
-        self.pages.addTab(scroll, title)
+        glyph = {"Media": "film", "Captions": "captions", "Translation": "translate", "Subtitle style": "style"}[title]
+        self.pages.addTab(scroll, icon(glyph, LILAC, 16), tr(title))
 
     def _page(self, title, heading):
         body = QWidget()
         layout = QVBoxLayout(body)
         layout.setContentsMargins(18, 18, 18, 18)
-        layout.addWidget(label(heading, "section"))
+        layout.addWidget(label(tr(heading), "section"))
         form = QFormLayout()
         form.setVerticalSpacing(12)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
@@ -317,12 +360,18 @@ class SettingsPanel(QFrame):
             (self.chinese, settings.chinese_script),
         ]:
             combo.setCurrentIndex(max(0, combo.findData(value)))
-        self.language.setCurrentText(settings.caption_language)
+        self.preferred_language = settings.caption_language
+        if self.language.isEditable():
+            self.language.setCurrentText(settings.caption_language)
         self.caption_format.setCurrentText(settings.caption_format.upper())
         self.convert.setChecked(settings.allow_conversion)
         self.template.setText(settings.filename_template)
         self.spoken.setCurrentText(settings.spoken_language)
         self.cpu_fallback.setChecked(settings.cpu_fallback)
+        self.offload.setCurrentIndex(self.offload.findData(settings.gpu_offload))
+        self.gpu_layers.setValue(settings.gpu_layers)
+        self.vram_budget.setValue(settings.vram_budget_mb)
+        self.ram_budget.setValue(settings.ram_budget_mb)
         for key, control in self.retry_checks.items():
             control.setChecked(key in settings.retry_categories)
         self.retry_limit.setValue(settings.retry_limit)
@@ -333,15 +382,18 @@ class SettingsPanel(QFrame):
         self.refresh_models()
 
     def settings(self) -> DownloadSettings:
+        language = self.language.currentText().strip()
+        if not self.language.isEditable():
+            # A flat playlist entry has no language metadata until inspected.
+            # Never persist the localized placeholder as a language code.
+            language = "" if (self.details or {}).get("detailed") else self.preferred_language
         result = DownloadSettings(
             format=self.format.currentData(),
             height=self.height.currentData(),
             audio_bitrate=self.bitrate.currentData(),
             caption_mode="none" if self.source.currentData() == "off" else self.mode.currentData(),
             caption_source=self.source.currentData(),
-            caption_language=(self.preferred_language if self.details is None else "")
-            if self.language.currentText() == "N/A"
-            else self.language.currentText().strip(),
+            caption_language=language,
             caption_format=self.caption_format.currentText().lower(),
             allow_conversion=self.convert.isChecked(),
             filename_template=self.template.text().strip(),
@@ -350,6 +402,10 @@ class SettingsPanel(QFrame):
             spoken_language=self.spoken.currentText().strip().lower(),
             caption_device=self.device.currentData(),
             cpu_fallback=self.cpu_fallback.isChecked(),
+            gpu_offload=self.offload.currentData(),
+            gpu_layers=self.gpu_layers.value(),
+            vram_budget_mb=self.vram_budget.value(),
+            ram_budget_mb=self.ram_budget.value(),
             fallback_model=self.fallback_model.currentData(),
             retry_categories=tuple(key for key, control in self.retry_checks.items() if control.isChecked()),
             retry_limit=self.retry_limit.value(),
@@ -386,14 +442,14 @@ class SettingsPanel(QFrame):
             self.cue_duration,
         ]:
             widget.setEnabled(local)
-        self.language.setEnabled(captions and self.source.currentData() != "local")
+        self.language.setEnabled(captions and self.source.currentData() != "local" and self.language.isEditable())
         inference = local or (captions and self.translation_panel.enabled.isChecked())
         for widget in [self.device, self.cpu_fallback, self.line_length]:
             widget.setEnabled(inference)
+        for widget in [self.offload, self.gpu_layers, self.vram_budget, self.ram_budget]:
+            widget.setEnabled(inference)
         self.alignment_model.setEnabled(captions and self.source.currentData() != "import")
         self.translation_panel.set_caption_mode(self.mode.currentData(), self.source.currentData())
-        if self.language.currentText() == "N/A":
-            self.language.setEnabled(False)
         self._availability()
 
     def _source_changed(self):
@@ -435,24 +491,20 @@ class SettingsPanel(QFrame):
         self._languages()
 
     def _languages(self):
-        current = self.language.currentText()
-        if current not in {"", "N/A"}:
-            self.preferred_language = current
-        else:
-            current = self.preferred_language
+        if self.language.isEditable() and self.language.currentText().strip():
+            self.preferred_language = self.language.currentText().strip()
         self.language.blockSignals(True)
         self.language.clear()
         languages = []
         if self.details:
             source = self.source.currentData().removeprefix("fallback_")
             languages = self.details.get("captions", {}).get(source, [])
-        self.language.setEditable(bool(languages) or self.details is None)
+        self.language.setEditable(bool(languages))
         if languages:
             self.language.addItems(languages)
-            self.language.setCurrentText(current if current not in {"", "N/A"} else languages[0])
+            self.language.setCurrentText(self.preferred_language or languages[0])
         else:
-            self.language.setEditable(False)
-            self.language.addItem("N/A", "")
+            self.language.addItem(tr("N/A"), "")
         self.language.blockSignals(False)
         self._availability()
         self._enabled()
@@ -460,7 +512,7 @@ class SettingsPanel(QFrame):
     def _availability(self):
         if not self.details or not self.details.get("detailed"):
             self.availability.setText(
-                "Select a video and click Inspect selected for available resolutions and captions."
+                tr("Select a video and click Inspect selected for available resolutions and captions.")
             )
             return
         heights = ", ".join(f"{height}p" for height in self.details.get("heights", [])) or "No video streams"
@@ -487,7 +539,7 @@ class SettingsPanel(QFrame):
 class OverrideDialog(QDialog):
     def __init__(self, settings: DownloadSettings, item: dict, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Item settings — " + item["title"])
+        self.setWindowTitle(tr("Item settings — " + item["title"]))
         self.resize(760, 720)
         layout = QVBoxLayout(self)
         self.panel = SettingsPanel(settings)
@@ -496,6 +548,9 @@ class OverrideDialog(QDialog):
             self.panel.bind_models(parent.store, parent.controller)
         self.panel.set_details(item)
         layout.addWidget(self.panel)
+        if parent:
+            self.preset_button = button(tr("Settings presets / backup…"), self.load_preset)
+            layout.addWidget(self.preset_button)
         controls = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
@@ -503,74 +558,112 @@ class OverrideDialog(QDialog):
         controls.rejected.connect(self.reject)
         layout.addWidget(controls)
 
+    def load_preset(self):
+        from .presets_ui import PresetDialog
+        dialog = PresetDialog(self.parent(), target_panel=self.panel)
+        dialog.exec()
+        dialog.deleteLater()
+
     def validate(self):
         try:
             self.panel.settings()
         except ValueError as exc:
-            QMessageBox.warning(self, "Check item settings", str(exc))
+            QMessageBox.warning(self, tr("Check item settings"), tr(str(exc)))
             return
         self.accept()
+
+
+class DependencyProbe(QObject):
+    """Probe local tools without blocking navigation on a slow executable."""
+
+    finished = Signal(str)
+    cancelled = False
+
+    def run(self):
+        try:
+            result = "\n".join(f"{key}    {value}" for key, value in dependency_report().items())
+        except Exception as error:
+            result = str(error)
+        if not self.cancelled:
+            self.finished.emit(result)
 
 
 class MainWindow(QMainWindow):
     def __init__(self, store: Store):
         super().__init__()
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.store = store
+        configure(store.preference("interface_language", "en"))
         self.controller = QueueController(store, self)
+        self._settings_panel = None
+        self._defaults = DownloadSettings.from_dict(store.preference("settings", {}))
+        self._queue_jobs = {}
+        self._shared_settings = None
+        self._history_jobs = None
+        self._cancelled_ids = set()
+        self._upload_jobs = None
         self.items: list[dict] = []
+        self.pending_preview = []
+        self.preview_timer = QTimer(self)
+        self.preview_timer.setSingleShot(True)
+        self.preview_timer.setInterval(40)
+        self.preview_timer.timeout.connect(self.flush_preview)
         self.preview_errors: list[str] = []
         self.preview_warnings: list[str] = []
         self.overrides: dict[int, DownloadSettings] = {}
         self.background: WorkerProcess | None = None
+        self.playlist_update_dialog = None
         self.closing = False
         self.release: dict | None = None
-        self.thumbnail_generation = 0
-        self.network = QNetworkAccessManager(self)
-        self.setWindowTitle("VideoDock")
+        self.network = None
+        self.setWindowTitle(tr("VideoDock"))
         apply_palette(QApplication.instance())
-        self.setMinimumSize(1100, 680)
+        self.setMinimumSize(960, 620)
         available = self.screen().availableGeometry()
-        self.resize(max(1100, min(1380, available.width() - 40)), max(680, min(980, available.height() - 60)))
+        self.resize(min(1380, available.width() - 40), min(980, available.height() - 60))
         self.setStyleSheet(STYLE)
-        root = QWidget()
-        layout = QVBoxLayout(root)
-        layout.setContentsMargins(22, 14, 22, 12)
-        layout.setSpacing(8)
-        header = QHBoxLayout()
-        mark = QLabel()
-        mark.setPixmap(QPixmap(f"{ASSETS}/mark.svg"))
-        mark.setFixedSize(44, 44)
-        header.addWidget(mark)
-        header.addSpacing(4)
-        titles = QVBoxLayout()
-        titles.setSpacing(2)
-        titles.addWidget(label("VideoDock", "brand"))
-        tagline = label("A home for your videos, captions and translations.", "subtitle")
-        tagline.setWordWrap(False)
-        titles.addWidget(tagline)
-        header.addLayout(titles)
-        header.addStretch()
-        self.summary = label("Queue paused", "summary")
+        self.summary = label(tr("Queue paused"), "summary")
         self.summary.setWordWrap(False)
-        header.addWidget(self.summary, 0, Qt.AlignmentFlag.AlignVCenter)
-        layout.addLayout(header)
+        self.resources = ResourceMonitor(self)
+        self.app_resources = ResourceMonitor(self, scope="application")
+        for monitor in (self.resources, self.app_resources):
+            monitor.setObjectName("metric")
+            monitor.setWordWrap(False)
+        self.app_resources.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.tabs = QTabWidget()
         self.tabs.setObjectName("navigation")
-        self.tabs.setUsesScrollButtons(True)
-        self.tabs.addTab(self._downloads(), "Downloads")
+        self.tabs.tabBar().hide()
+        self.tabs.addTab(self._downloads(), tr("Downloads"))
+        self._queue_page = QueuePage(self, deferred=True)
+        self.tabs.addTab(self._queue_page, tr("Queue"))
         self.download_settings_page = self._download_settings()
-        self.tabs.addTab(self.download_settings_page, "Download settings")
-        self.model_library = ModelLibrary(self.store, self.controller, self.use_model)
-        self.tabs.addTab(self.model_library, "Models")
-        self.tabs.addTab(self._history(), "History")
-        self.tabs.addTab(self._preferences(), "Settings and dependencies")
-        self.settings_panel.download_model.connect(self.controller.start_model_download)
-        layout.addWidget(self.tabs)
-        self.notice = label("Paste links to begin. Downloads start when you click Start queue.", "notice")
+        self.tabs.addTab(self.download_settings_page, tr("Download settings"))
+        self._model_library = ModelLibrary(self.store, self.controller, self.use_model, deferred=True)
+        self.tabs.addTab(self._model_library, tr("Models"))
+        self._library = LibraryPage(self, deferred=True)
+        self.tabs.addTab(self._library, tr("Library"))
+        self.history_page = self._history()
+        self.tabs.addTab(self.history_page, tr("History"))
+        self.preferences_page = self._preferences()
+        self.tabs.addTab(self.preferences_page, tr("Settings and dependencies"))
+        self.tabs.currentChanged.connect(self.page_changed)
+        self.notice = label(tr("Paste links to begin. Downloads start when you click Start queue."), "notice")
         self.notice.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        layout.addWidget(self.notice)
-        self.setCentralWidget(root)
+        self.notice.setMaximumHeight(40)
+        self.notice.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.shell = WindowShell(self)
+        self.setCentralWidget(self.shell)
+        self.urls.setFocus()
+        self.refresh_resource_visibility()
+        shortcut(self, "Ctrl+L", self.focus_links)
+        shortcut(self, "Ctrl+O", self.import_urls)
+        shortcut(self, "Ctrl+F", self.focus_search)
+        shortcut(self, "Ctrl+Shift+Return", self.add_shortcut)
+        shortcut(self, "Ctrl+Shift+Enter", self.add_shortcut)
+        shortcut(self, "Ctrl+Enter", self.preview_shortcut)
         self.controller.changed.connect(self.refresh_jobs)
+        self.controller.progress.connect(self.update_progress)
+        self.controller.uploads_changed.connect(self.refresh_uploads)
         self.controller.models_changed.connect(self.refresh_models)
         self.controller.message.connect(self.show_notice)
         self.controller.idle.connect(self._close_when_idle)
@@ -579,115 +672,300 @@ class MainWindow(QMainWindow):
         recovered = store.recover()
         self.refresh_jobs()
         if recovered:
-            self.show_notice(f"Recovered {recovered} interrupted jobs. Click Start queue to resume.")
+            self.show_notice(tr('Recovered {0} interrupted jobs. Click Start queue to resume.', recovered))
+
+    @property
+    def queue_page(self):
+        page = self._queue_page
+        if not page.ready:
+            page.build()
+            page.filters.choices(self._queue_jobs.values())
+            self.filter_queues()
+            self.refresh_uploads()
+            self.queue_changed()
+        return page
+
+    @property
+    def model_library(self):
+        if not self._model_library.ready:
+            self._model_library.build()
+        return self._model_library
+
+    @property
+    def library(self):
+        if not self._library.ready:
+            self._library.build()
+            self._library.refresh()
+        return self._library
+
+    @property
+    def settings_panel(self):
+        if self._settings_panel is None:
+            panel = SettingsPanel(self._defaults)
+            self._settings_panel = panel
+            self.download_settings_page.layout().insertWidget(
+                self.download_settings_page.layout().count() - 1, panel, 1
+            )
+            panel.download_model.connect(self.controller.start_model_download)
+            self.refresh_models()
+            index = self.preview_index()
+            if index >= 0:
+                panel.set_details(self.items[index])
+        return self._settings_panel
+
+    @property
+    def history(self):
+        if self._history_jobs is None:
+            self.refresh_history(self.store.jobs(share_profiles=True))
+        return self._history_table
+
+    def page_changed(self, *_):
+        page = self.tabs.currentWidget()
+        if page is self._queue_page:
+            self.queue_page.tabs.currentWidget().update_empty_state()
+        elif page is self._model_library:
+            if page.ready:
+                page.refresh()
+            else:
+                page.build()
+        elif page is self.download_settings_page:
+            if self._settings_panel is None:
+                self.settings_panel.setFocus()
+            else:
+                self.refresh_models()
+        elif page is self._library:
+            self.library.entries.update_empty_state()
+        elif page is self.history_page:
+            self.history.update_empty_state()
+        elif page is self.preferences_page and not self.dependencies.toPlainText():
+            self.refresh_dependencies()
+        self.update_settings_summary()
+        self.queue_changed()
+
+    def table_layouts(self):
+        layouts = [self.preview_layout, self.history_layout, *self.queue_layouts]
+        if self._library.ready:
+            layouts.append(self._library.table_layout)
+        if self._queue_page.ready:
+            layouts.extend([*self._queue_page.layouts, self._queue_page.upload_layout])
+        return layouts
+
+    def focus_links(self):
+        self.tabs.setCurrentIndex(0)
+        self.preview_pane.toggle.setChecked(False)
+        self.preview_scroll.ensureWidgetVisible(self.urls)
+        self.urls.setFocus()
+        self.urls.selectAll()
+
+    def focus_search(self):
+        page = self.tabs.currentWidget()
+        if page is self._library:
+            search = self.library.filters.search
+        elif page is self.history_page:
+            search = self.history_filters.search
+        elif page is self._queue_page:
+            search = self.queue_page.search
+        elif self.tabs.currentIndex() == 0:
+            self.preview_pane.toggle.setChecked(False)
+            self.preview_filters_button.setChecked(True)
+            search = self.preview_search
+            self.preview_scroll.ensureWidgetVisible(search)
+        else:
+            return
+        search.setFocus()
+        search.selectAll()
+
+    def add_shortcut(self):
+        if self.tabs.currentIndex() == 0 and self.enqueue_button.isEnabled():
+            self.enqueue_button.click()
+
+    def preview_shortcut(self):
+        if self.tabs.currentIndex() == 0:
+            self.preview_button.click()
 
     def _downloads(self) -> QWidget:
-        widget = QWidget()
-        layout = QVBoxLayout(widget)
-        layout.setContentsMargins(0, 4, 0, 0)
-        layout.setSpacing(6)
-        left = QFrame()
-        left.setObjectName("sourceCard")
+        widget = DownloadSurface()
+        outer = QVBoxLayout(widget)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.download_splitter = QSplitter(Qt.Orientation.Vertical)
+        self.download_splitter.setHandleWidth(12)
+        self.download_splitter.setChildrenCollapsible(False)
+        outer.addWidget(self.download_splitter)
+        preview_body = QWidget()
+        self.preview_body = preview_body
+        layout = QVBoxLayout(preview_body)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(9)
+        left = QWidget()
         pane = QVBoxLayout(left)
-        pane.setContentsMargins(12, 8, 12, 8)
-        pane.setSpacing(4)
+        pane.setContentsMargins(0, 0, 0, 0)
+        pane.setSpacing(7)
         self.saved_list_controls = QWidget()
         saved = QHBoxLayout(self.saved_list_controls)
         saved.setContentsMargins(0, 0, 0, 0)
-        saved.addWidget(label("Saved lists"))
-        self.saved_lists = QComboBox()
-        self.saved_lists.setMinimumContentsLength(18)
-        self.saved_lists.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.saved_lists.setAccessibleName("Favorite playlists and custom lists")
+        saved.setSpacing(4)
+        self.saved_lists = playlist_picker("Favorite playlists and custom lists")
         saved.addWidget(self.saved_lists, 1)
-        self.load_list_button = button("Load list", self.load_saved_list)
-        self.save_list_button = button("Save as…", self.save_preview_list)
-        self.add_to_list_button = button("Add selected", self.add_to_saved_list)
-        self.edit_list_button = button("Edit list…", self.edit_saved_list)
-        self.add_to_list_button.setToolTip("Append checked preview entries from any link to the chosen saved list.")
+        self.load_list_button = button(tr("Load list"), self.load_saved_list)
+        self.save_list_button = button(tr("Save as…"), self.save_preview_list)
+        self.add_to_list_button = button(tr("Add selected"), self.add_to_saved_list)
+        self.edit_list_button = button(tr("Edit list…"), self.edit_saved_list)
+        self.update_list_button = button(tr("Refresh / update…"), self.update_saved_list)
+        self.add_to_list_button.setToolTip(tr("Append checked preview entries from any link to the chosen saved list."))
         for control in (self.load_list_button, self.save_list_button, self.add_to_list_button, self.edit_list_button):
             saved.addWidget(control)
+        saved.addWidget(self.update_list_button)
         pane.addWidget(self.saved_list_controls)
         self.saved_list_controls.hide()
         self.saved_lists.currentIndexChanged.connect(self.saved_list_selected)
         self.refresh_saved_lists()
-        top = QHBoxLayout()
-        links = QVBoxLayout()
-        self.urls = QPlainTextEdit()
-        self.urls.setPlaceholderText("Paste video or playlist links, one per line…")
-        self.urls.setAccessibleName("Video and playlist links")
-        self.urls.setFixedHeight(44)
-        links.addWidget(self.urls)
-        actions = QHBoxLayout()
-        self.preview_button = button("Preview links", self.inspect, True)
+        source_input = QWidget()
+        top = QHBoxLayout(source_input)
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(8)
+        self.urls = LinkInput()
+        self.urls.message.connect(self.show_notice)
+        top.addWidget(self.urls, 1)
+        self.paste_button = button(tr("Paste"), self.urls.paste_links, glyph="paste")
+        self.paste_button.setToolTip(tr("Append links from the clipboard"))
+        top.addWidget(self.paste_button)
+        self.import_button = button(tr("Import .txt"), self.import_urls, glyph="file")
+        self.import_button.setToolTip(tr("Import links from a text file") + "   Ctrl+O")
+        top.addWidget(self.import_button)
+        self.preview_button = button(tr("Preview links"), self.inspect, True, glyph="search")
         self.preview_button.setShortcut("Ctrl+Return")
-        actions.addWidget(self.preview_button)
-        actions.addWidget(button("Import .txt", self.import_urls))
-        self.stop_preview = button("Stop preview", self.cancel_background)
+        self.preview_button.setToolTip(tr("Preview links") + "   Ctrl+Enter")
+        top.addWidget(self.preview_button)
+        self.stop_preview = button(tr("Stop preview"), self.cancel_background, glyph="stop", style="danger")
         self.stop_preview.setEnabled(False)
-        actions.addWidget(self.stop_preview)
-        actions.addStretch()
-        top.addLayout(links, 3)
-        detail = QHBoxLayout()
-        self.thumbnail = QLabel("VIDEO")
-        self.thumbnail.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.thumbnail.setFixedSize(96, 44)
-        self.thumbnail.setStyleSheet("background:#203249; color:#a4bdd7; border-radius:7px;")
-        detail.addWidget(self.thumbnail)
-        self.preview_description = label(
-            "Preview titles, choose playlist entries, then add them to the queue.", "muted"
-        )
-        self.preview_description.setMaximumHeight(44)
-        detail.addWidget(self.preview_description, 1)
-        self.saved_lists_button = button("Saved lists…", lambda: None)
+        self.stop_preview.hide()
+        top.addWidget(self.stop_preview)
+        for control in (self.paste_button, self.import_button, self.preview_button, self.stop_preview):
+            control.setMinimumHeight(40)
+        self.saved_lists_button = button(tr("Saved lists"), lambda: None, glyph="saved", style="subtle")
         self.saved_lists_button.setCheckable(True)
-        self.saved_lists_button.setToolTip("Save favorite playlists, create custom lists and edit their entries.")
+        self.saved_lists_button.setToolTip(tr("Save favorite playlists, create custom lists and edit their entries."))
         self.saved_lists_button.toggled.connect(self.saved_list_controls.setVisible)
-        detail.addWidget(self.saved_lists_button)
-        top.addLayout(detail, 2)
-        pane.addLayout(top)
-        pane.addLayout(actions)
-        self.preview = table(["✓", "#", "Title", "Duration", "Playlist"])
-        self.preview.set_empty_message("Your next download starts here", "Preview links above to choose videos.")
-        self.preview.setAccessibleName("Preview videos; first column selects each download")
+        self.preview_filters_button = button(tr("Filters…"), lambda: None, glyph="filter", style="subtle")
+        self.preview_filters_button.setCheckable(True)
+        self.clear_preview_button = button(tr("Clear"), self.clear_preview, glyph="close", style="subtle")
+        self.clear_preview_button.setToolTip(tr("Clear links and preview"))
+        self.clear_preview_button.hide()
+        self.urls.textChanged.connect(self._update_clear_button)
+        self.preview_link_splitter = QSplitter(Qt.Orientation.Vertical)
+        self.preview_link_splitter.setHandleWidth(8)
+        self.preview_link_splitter.setChildrenCollapsible(False)
+        self.preview_link_splitter.setAccessibleName(tr("Resize link input and preview table"))
+        self.preview_link_splitter.addWidget(source_input)
+        preview_results = QWidget()
+        results = QVBoxLayout(preview_results)
+        results.setContentsMargins(0, 0, 0, 0)
+        results.setSpacing(6)
+        self.preview_filter_controls = QWidget()
+        search_row = QHBoxLayout(self.preview_filter_controls)
+        search_row.setContentsMargins(0, 0, 0, 0)
+        self.preview_search = QLineEdit()
+        self.preview_search.setPlaceholderText(tr("Search preview titles, URLs, uploaders and playlists…"))
+        self.preview_search.setClearButtonEnabled(True)
+        self.preview_search.addAction(icon("search", size=16), QLineEdit.ActionPosition.LeadingPosition)
+        search_row.addWidget(self.preview_search, 1)
+        self.preview_playlist = playlist_picker("All playlists")
+        self.preview_playlist.addItem(tr("All playlists"), "")
+        search_row.addWidget(self.preview_playlist)
+        self.preview_state = QComboBox()
+        for title, value in (("Any download state", ""), ("New", "New"), ("In queue", "In queue"),
+                             ("Downloaded", "Downloaded"), ("Missing file", "Missing file"),
+                             ("Previous attempt", "Previous attempt")):
+            self.preview_state.addItem(tr(title), value)
+        search_row.addWidget(self.preview_state)
+        self.preview_checked = QCheckBox(tr("Checked only"))
+        search_row.addWidget(self.preview_checked)
+        search_row.addWidget(button(tr("Reset"), self.reset_preview_filters))
+        results.addWidget(self.preview_filter_controls)
+        self.preview_filter_controls.hide()
+        self.preview_filters_button.toggled.connect(self.preview_filter_controls.setVisible)
+        self.preview = table(["✓", "#", "Title", "Duration", "Playlist", "Existing download"])
+        self.preview_rows = PreviewRows(self.preview, self.items, self.store)
+        self.preview.set_empty_message(tr("Add videos to preview"), tr("Paste a link above or drop a text file here."), "preview")
+        self.preview.setAccessibleName(tr("Preview videos; first column selects each download"))
         self.preview.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.preview.itemSelectionChanged.connect(self.preview_selected)
-        self.preview.setMinimumHeight(80)
-        pane.addWidget(self.preview, 1)
+        self.preview.setMinimumHeight(76)
+        self.preview_actions = QWidget()
+        actions = QHBoxLayout(self.preview_actions)
+        actions.setContentsMargins(0, 0, 0, 0)
+        actions.setSpacing(4)
+        results.addWidget(self.preview_actions)
+        self.preview_actions.hide()
+        results.addWidget(self.preview, 1)
+        self.preview_link_splitter.addWidget(preview_results)
+        self.preview_link_splitter.setStretchFactor(0, 0)
+        self.preview_link_splitter.setStretchFactor(1, 1)
+        link_sizes = self.store.preference("preview_link_splitter", [44, 180])
+        if isinstance(link_sizes, list) and len(link_sizes) == 2 and all(type(v) is int and v > 0 for v in link_sizes):
+            self.preview_link_splitter.setSizes(link_sizes)
+        self.preview_link_splitter.splitterMoved.connect(
+            lambda *_: self.store.set_preference("preview_link_splitter", self.preview_link_splitter.sizes()))
+        pane.addWidget(self.preview_link_splitter, 1)
         selection = actions
-        selection.addWidget(button("Select all", lambda: self.select_all(True)))
-        selection.addWidget(button("Select none", lambda: self.select_all(False)))
-        self.detail_button = button("Inspect selected", self.inspect_selected)
-        self.override_button = button("Item settings…", self.override_selected)
+        self.preview_count = label(tr("0 selected"), "selectionCount")
+        self.preview_count.setWordWrap(False)
+        selection.addWidget(self.preview_count)
+        selection.addSpacing(6)
+        selection.addWidget(button(tr("Select all"), lambda: self.select_all(True), style="subtle"))
+        selection.addWidget(button(tr("Select none"), lambda: self.select_all(False), style="subtle"))
+        self.thumbnail = QLabel()
+        self.thumbnail.setObjectName("thumbnail")
+        self.thumbnail.setFixedSize(52, 30)
+        self.thumbnail.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.thumbnail.hide()
+        selection.addWidget(self.thumbnail)
+        self.preview_description = ElidedLabel()
+        self.preview_description.setMaximumHeight(34)
+        self.preview_description.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        selection.addWidget(self.preview_description, 1)
+        self.detail_button = button(tr("Inspect selected"), self.inspect_selected, glyph="info", style="subtle")
+        self.override_button = button(tr("Item settings…"), self.override_selected, glyph="sliders", style="subtle")
         self.detail_button.setEnabled(False)
         self.override_button.setEnabled(False)
         selection.addWidget(self.detail_button)
         selection.addWidget(self.override_button)
         self.preview.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.preview.customContextMenuRequested.connect(self.preview_settings_menu)
-        self.ranges_button = button("Ranges…", lambda: None)
+        self.ranges_button = button(tr("Ranges…"), lambda: None, glyph="range", style="subtle")
         self.ranges_button.setCheckable(True)
-        self.ranges_button.setToolTip("Show inclusive playlist position controls.")
+        self.ranges_button.setToolTip(tr("Show inclusive playlist position controls."))
         selection.addWidget(self.ranges_button)
-        self.preview_count = label("0 selected", "muted")
-        selection.addWidget(self.preview_count)
         self.preview.itemChanged.connect(self.update_preview_controls)
+        self.preview_search.textChanged.connect(self.filter_preview)
+        self.preview_playlist.currentIndexChanged.connect(self.filter_preview)
+        self.preview_state.currentIndexChanged.connect(self.filter_preview)
+        self.preview_checked.toggled.connect(self.filter_preview)
+        self.preview_layout = TableLayout(self.preview, self.store, "preview", required=(0, 2))
+        self.preview_order = RowOrder(self.preview, self.store, "preview")
+        self.preview.setSortingEnabled(True)
+        sort_column, descending = self.store.preference("preview_sort", [1, False])
+        if not isinstance(sort_column, int) or not 0 <= sort_column < self.preview.columnCount():
+            sort_column = 1
+        self.preview.sortItems(sort_column, Qt.SortOrder.DescendingOrder if descending else Qt.SortOrder.AscendingOrder)
+        self.preview.horizontalHeader().sortIndicatorChanged.connect(
+            lambda col, order: self.store.set_preference("preview_sort", [col, order == Qt.SortOrder.DescendingOrder]))
+        self.preview.model().layoutChanged.connect(self._preview_sorted)
         self.range_controls = QWidget()
         intervals = QHBoxLayout(self.range_controls)
         intervals.setContentsMargins(0, 0, 0, 0)
-        self.range_playlist = QComboBox()
-        self.range_playlist.addItem("All playlists", "")
-        self.range_playlist.setAccessibleName("Playlist for interval selection")
+        self.range_playlist = playlist_picker("Playlist for interval selection")
+        self.range_playlist.addItem(tr("All playlists"), "")
         intervals.addWidget(self.range_playlist)
         self.intervals = QLineEdit()
-        self.intervals.setPlaceholderText("Positions: 1-5, 8, 12-20")
-        self.intervals.setAccessibleName("Inclusive playlist intervals")
+        self.intervals.setPlaceholderText(tr("Positions: 1-5, 8, 12-20"))
+        self.intervals.setAccessibleName(tr("Inclusive playlist intervals"))
         self.intervals.setToolTip(
-            "Original playlist positions, inclusive. Multiple ranges are separated by commas."
+            tr("Original playlist positions, inclusive. Multiple ranges are separated by commas.")
         )
         intervals.addWidget(self.intervals, 1)
-        intervals.addWidget(button("Select ranges", self.select_intervals))
-        intervals.addWidget(button("Add ranges", self.enqueue_intervals))
+        intervals.addWidget(button(tr("Select ranges"), self.select_intervals))
+        intervals.addWidget(button(tr("Add ranges"), self.enqueue_intervals))
         pane.addWidget(self.range_controls)
         self.range_controls.hide()
         self.ranges_button.toggled.connect(self.range_controls.setVisible)
@@ -696,313 +974,514 @@ class MainWindow(QMainWindow):
         left_scroll.setWidget(left)
         self.preview_scroll = left_scroll
         self.saved_lists_button.toggled.connect(
-            lambda visible: QTimer.singleShot(0, lambda: left_scroll.ensureWidgetVisible(self.saved_list_controls))
+            lambda visible: QTimer.singleShot(0, self, lambda: left_scroll.ensureWidgetVisible(self.saved_list_controls))
             if visible else None
         )
         self.ranges_button.toggled.connect(
             lambda visible: QTimer.singleShot(
-                0, lambda: left_scroll.ensureWidgetVisible(self.range_controls)
+                0, self, lambda: left_scroll.ensureWidgetVisible(self.range_controls)
                 if self.range_controls.isVisible() else None
             ) if visible else None
         )
-        layout.addWidget(left_scroll, 3)
+        self.preview_pane = CollapsiblePane("Download preview", left_scroll, self.store, "preview_minimized")
+        for control in (self.clear_preview_button, self.saved_lists_button, self.preview_filters_button):
+            self.preview_pane.header.insertWidget(self.preview_pane.header.count() - 1, control)
+        self.saved_lists_button.toggled.connect(self.expand_preview)
+        self.preview_filters_button.toggled.connect(self.expand_preview)
+        layout.addWidget(self.preview_pane, 1)
         destination = QHBoxLayout()
-        destination.addWidget(label("Save to"))
+        destination.setSpacing(8)
+        folder = QLabel()
+        folder.setPixmap(icon("folder", LILAC).pixmap(18))
+        destination.addWidget(folder)
+        destination.addWidget(label(tr("Save to")))
         self.destination = QLineEdit(
             self.store.preference("destination", str(Path.home() / "Videos" / "VideoDock"))
         )
-        self.destination.setAccessibleName("Batch destination folder")
+        self.destination.setAccessibleName(tr("Batch destination folder"))
         destination.addWidget(self.destination, 1)
-        destination.addWidget(button("Browse…", self.browse_destination))
-        self.open_destination_button = button("Open", self.open_destination)
-        self.open_destination_button.setToolTip("Open the Save to folder in File Explorer to inspect its files.")
+        destination.addWidget(button(tr("Browse…"), self.browse_destination))
+        self.open_destination_button = button(tr("Open"), self.open_destination)
+        self.open_destination_button.setToolTip(tr("Open the Save to folder in File Explorer to inspect its files."))
         destination.addWidget(self.open_destination_button)
+        destination.addWidget(button(tr("Google Drive…"), self.cloud_dialog, glyph="cloud"))
+        self.options_button = button(tr("Options"), lambda: None, glyph="sliders")
+        destination.addWidget(self.options_button)
         layout.addLayout(destination)
-        options = QHBoxLayout()
-        self.playlist_folders = QCheckBox("Create playlist folders")
+        options_menu = QMenu(self.options_button)
+        self.options_button.setMenu(options_menu)
+        options_widget = QFrame()
+        options_widget.setObjectName("options")
+        options_action = QWidgetAction(options_menu)
+        options_action.setDefaultWidget(options_widget)
+        options_menu.addAction(options_action)
+        options = QVBoxLayout(options_widget)
+        options.setContentsMargins(14, 11, 20, 14)
+        options.setSpacing(12)
+        options.addWidget(label(tr("Destination"), "section"))
+        self.playlist_folders = QCheckBox(tr("Create playlist folders"))
         self.playlist_folders.setChecked(self.store.preference("playlist_folders", True))
-        self.remember_destination = QCheckBox("Remember destination")
+        self.remember_destination = QCheckBox(tr("Remember destination"))
         self.remember_destination.setChecked(True)
-        self.duplicates = QCheckBox("Allow duplicate downloads")
+        self.duplicates = QCheckBox(tr("Allow duplicate downloads"))
         options.addWidget(self.playlist_folders)
         options.addWidget(self.remember_destination)
         options.addWidget(self.duplicates)
-        options.addStretch()
-        layout.addLayout(options)
-        automation = QHBoxLayout()
-        self.auto_caption = QCheckBox("Auto-start captioning after download")
-        self.auto_translation = QCheckBox("Auto-start translation after captioning")
+        options.addSpacing(3)
+        options.addWidget(label(tr("Queue automation"), "section"))
+        self.cloud_summary = label(tr(""), "muted")
+        layout.addWidget(self.cloud_summary)
+        self.update_cloud_summary()
+        automation = options
+        self.auto_caption = QCheckBox(tr("Auto-start captioning after download"))
+        self.auto_translation = QCheckBox(tr("Auto-start translation after captioning"))
         for control, stage in ((self.auto_caption, "caption"), (self.auto_translation, "translation")):
             control.setChecked(self.store.preference(f"auto_start_{stage}", False))
-            control.setToolTip("Resume this queue at the next successful handoff. Pause queue holds it until "
-                               "you start it or re-enable this option. The app always opens paused.")
+            control.setToolTip(tr("Resume this queue at the next successful handoff. Pause queue holds it until "
+                               "you start it or re-enable this option. The app always opens paused."))
             control.toggled.connect(lambda checked, value=stage: self.controller.set_auto_start(value, checked))
             automation.addWidget(control)
-        automation.addStretch()
-        layout.addLayout(automation)
         shared = QHBoxLayout()
-        self.settings_summary = label("", "muted")
-        shared.addWidget(self.settings_summary, 1)
-        shared.addWidget(button("Edit download settings", lambda: self.tabs.setCurrentWidget(self.download_settings_page)))
-        self.enqueue_button = button("Add selected to queue", self.enqueue, True)
+        shared.setSpacing(8)
+        movie = QLabel()
+        movie.setPixmap(icon("film", LILAC).pixmap(18))
+        shared.addWidget(movie)
+        self.settings_summary = ElidedLabel()
+        self.settings_summary.setMinimumWidth(115)
+        shared.addWidget(self.settings_summary)
+        shared.addWidget(button(tr("Edit download settings"), lambda: self.tabs.setCurrentWidget(self.download_settings_page),
+                                glyph="edit", style="subtle"))
+        shared.addStretch()
+        self.enqueue_button = button(tr("Add selected to queue"), self.enqueue, True, glyph="add")
+        self.enqueue_button.setToolTip(tr("Add selected to queue") + "   Ctrl+Shift+Enter")
         self.enqueue_button.setEnabled(False)
         shared.addWidget(self.enqueue_button)
         layout.addLayout(shared)
-        queue_header = QHBoxLayout()
-        queue_header.addWidget(label("Queues", "section"))
-        queue_header.addStretch()
-        self.start_button = button("Start queue", lambda: self.controller.start(self.current_stage()), True)
-        self.pause_button = button("Pause queue", lambda: self.controller.pause(self.current_stage()))
-        self.pause_button.setToolTip("Pause this queue after its active job finishes.")
-        self.cancel_button = button("Cancel selected", self.cancel_jobs)
-        self.retry_button = button("Retry selected", self.retry_jobs)
-        self.remove_button = button("Remove selected", self.remove_jobs)
+        self.download_splitter.addWidget(preview_body)
+        queue_content = QWidget()
+        layout = QVBoxLayout(queue_content)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        self.start_button = button(tr("Start queue"), lambda: self.controller.start(self.current_stage()),
+                                   glyph="play", style="secondary")
+        self.pause_button = button(tr("Pause queue"), lambda: self.controller.pause(self.current_stage()), glyph="pause")
+        self.pause_button.setToolTip(tr("Pause this queue after its active job finishes."))
+        self.cancel_button = button(tr("Cancel selected"), self.cancel_jobs)
+        self.retry_button = button(tr("Retry selected"), self.retry_jobs)
+        self.remove_button = button(tr("Remove selected"), self.remove_jobs)
         self.remove_button.setToolTip(
-            "Stop active work and remove entries from the queue. Keep history and media files."
+            tr("Stop active work and remove entries from the queue. Keep history and media files.")
         )
-        self.required_model_button = button("Download required model", self.download_required_model)
-        for control in [
-            self.start_button,
-            self.pause_button,
-            self.cancel_button,
-            self.retry_button,
-            self.remove_button,
-        ]:
-            queue_header.addWidget(control)
-        self.queue_tools = button("More…", lambda: None)
+        self.required_model_button = button(tr("Download required model"), self.download_required_model)
+        self.queue_tools = button(tr("More"), lambda: None, glyph="more", style="subtle")
         menu = QMenu(self.queue_tools)
-        menu.addAction("Edit selected pending jobs…", self.bulk_edit_jobs)
-        menu.addAction("Compare selected with shared settings…", self.compare_jobs)
-        menu.addAction("Pause selected jobs", lambda: self.controller.pause_jobs(self.selected_job_ids()))
-        menu.addAction("Resume selected jobs", lambda: self.controller.resume_jobs(self.selected_job_ids()))
-        menu.addAction("Job timeline…", self.show_timeline)
+        self.queue_menu = menu
+        self.prioritize_action = QAction(tr("Prioritize selected"), menu)
+        self.prioritize_action.triggered.connect(self.prioritize_jobs)
+        menu.addAction(self.prioritize_action)
         menu.addSeparator()
-        menu.addAction("Queue schedules…", self.queue_schedules)
-        menu.addAction("Background and completion…", self.queue_options)
-        menu.addAction("Hide to tray", self.hide_to_tray)
+        menu.addAction(tr("Edit selected pending jobs…"), self.bulk_edit_jobs)
+        menu.addAction(tr("Compare selected with shared settings…"), self.compare_jobs)
+        menu.addAction(tr("Pause selected jobs"), lambda: self.controller.pause_jobs(self.selected_job_ids()))
+        menu.addAction(tr("Resume selected jobs"), lambda: self.controller.resume_jobs(self.selected_job_ids()))
+        menu.addAction(tr("Job timeline…"), self.show_timeline)
+        menu.addSeparator()
+        menu.addAction(tr("Queue schedules…"), self.queue_schedules)
+        menu.addAction(tr("Background and completion…"), self.queue_options)
+        menu.addAction(tr("Hide to tray"), self.hide_to_tray)
         self.queue_tools.setMenu(menu)
-        queue_header.addWidget(self.queue_tools)
-        layout.addLayout(queue_header)
+        self.queue_filters_button = button(tr("Filters…"), lambda: None, glyph="filter", style="subtle")
+        self.queue_filters_button.setCheckable(True)
+        self.download_queue_filters = SearchFilters(queue=True)
+        self.download_queue_filters.changed.connect(self.filter_queues)
+        self.download_queue_filters.hide()
+        self.queue_filters_button.toggled.connect(self.download_queue_filters.setVisible)
+        layout.addWidget(self.download_queue_filters)
         caption_row = QHBoxLayout()
         caption_row.addWidget(self.required_model_button)
-        self.caption_progress = label("", "muted")
+        self.caption_progress = label(tr(""), "muted")
+        self.caption_progress.setWordWrap(False)
+        self.caption_progress.setFixedHeight(self.caption_progress.fontMetrics().lineSpacing() * 2 + 8)
         caption_row.addWidget(self.caption_progress, 1)
         layout.addLayout(caption_row)
         self.queue_tabs = QTabWidget()
         self.stage_queues = {}
-        for stage, title in (("download", "Downloading"), ("caption", "Captioning"), ("translation", "Translating")):
-            queue = table(["#", "Title", "Format", "Status", "Progress", "Speed", "ETA", "Settings"])
+        for stage, title in STAGES:
+            queue = QueueTable(self, stage)
             empty = {
                 "download": ("Ready for your next video", "Add videos above, then start this queue."),
                 "caption": ("Give your videos a voice", "Caption jobs appear after downloads or Generate captions in History."),
                 "translation": ("Take your captions further", "Enable translation in Download settings to add languages."),
             }
-            queue.set_empty_message(*empty[stage])
-            queue.setAccessibleName(f"Persistent {stage} queue")
-            queue.enable_queue_drag()
-            queue.reorder_requested.connect(lambda identifiers, before, stage=stage: self.reorder_jobs(identifiers, before, stage))
-            queue.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-            queue.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
-            queue.setColumnWidth(4, 160)
-            queue.setMinimumHeight(120)
-            queue.itemSelectionChanged.connect(self.job_selected)
-            queue.itemDoubleClicked.connect(self.show_job_details)
+            queue.set_empty_message(*texts(empty[stage]), glyph={"download": "inbox", "caption": "captions", "translation": "translate"}[stage])
+            queue.setMinimumHeight(78)
             self.stage_queues[stage] = queue
-            self.queue_tabs.addTab(queue, title)
+            self.queue_tabs.addTab(queue, icon({"download": "downloads", "caption": "captions",
+                                                "translation": "translate"}[stage], LILAC, 16), tr("{0} ({1})", tr(title), 0))
         self.queue = self.stage_queues["download"]
         self.caption_queue = self.stage_queues["caption"]
         self.translation_queue = self.stage_queues["translation"]
         self.queue_tabs.currentChanged.connect(self.queue_changed)
         layout.addWidget(self.queue_tabs, 1)
-        self.queue_tabs.setToolTip("Start each queue or enable the automatic handoffs above. Captioning and translation share one inference slot.")
+        self.queue_tabs.setToolTip(tr("Start each queue or enable the automatic handoffs above. Captioning and translation share one inference slot."))
+        self.queue_layouts = [TableLayout(view, self.store, "download_" + stage, required=(0, 1))
+                              for stage, view in self.stage_queues.items()]
+        self.queue_pane = CollapsiblePane("Download queues", queue_content, self.store, "queue_minimized")
+        for control in (self.cancel_button, self.retry_button, self.remove_button, self.queue_filters_button,
+                        self.queue_tools, self.start_button, self.pause_button):
+            self.queue_pane.header.insertWidget(self.queue_pane.header.count() - 1, control)
+        self.queue_filters_button.toggled.connect(
+            lambda enabled: self.queue_pane.toggle.setChecked(False) if enabled else None
+        )
+        self.queue_pane.set_collapsed(self.queue_pane.toggle.isChecked())
+        self.download_splitter.addWidget(self.queue_pane)
+        sizes = self.store.preference("download_splitter", [400, 160])
+        if isinstance(sizes, list) and len(sizes) == 2 and all(isinstance(v, int) and v > 0 for v in sizes):
+            self.download_splitter.setSizes(sizes)
+        self.download_splitter.splitterMoved.connect(
+            lambda *_: self.store.set_preference("download_splitter", self.download_splitter.sizes()))
+        self.preview_pane.toggle.toggled.connect(self.resize_download_panes)
+        self.resize_download_panes()
         return widget
+
+    def _update_clear_button(self):
+        self.clear_preview_button.setVisible(
+            not self.background and (bool(self.items) or not self.urls.document().isEmpty())
+        )
+
+    def expand_preview(self, enabled):
+        if enabled:
+            self.preview_pane.toggle.setChecked(False)
+
+    def clear_preview(self):
+        if self.background:
+            return
+        self.reset_preview()
+        self.reset_preview_filters()
+        self.urls.clear()
+        self.focus_links()
+        self.show_notice(tr("Paste links to begin. Downloads start when you click Start queue."))
+
+    def resize_download_panes(self, *_):
+        self.preview_body.setMaximumHeight(16777215)
+        if self.preview_pane.toggle.isChecked():
+            self.preview_body.layout().invalidate()
+            self.preview_body.layout().activate()
+            self.preview_body.setMaximumHeight(self.preview_body.sizeHint().height())
+        else:
+            self.download_splitter.setSizes(self.store.preference("download_splitter", [400, 160]))
 
     def _download_settings(self):
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        layout.setContentsMargins(0, 14, 0, 0)
-        layout.addWidget(label("Download settings", "section"))
-        layout.addWidget(label("Shared settings apply to new queue entries. Use Item settings in Downloads for individual overrides.", "muted"))
-        self.settings_panel = SettingsPanel(DownloadSettings.from_dict(self.store.preference("settings", {})))
-        layout.addWidget(self.settings_panel, 1)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+        layout.addWidget(label(tr("Shared settings apply to new queue entries. Use Item settings in Downloads for individual overrides."), "muted"))
         actions = QHBoxLayout()
-        actions.addWidget(button("Save defaults", self.save_defaults, True))
-        actions.addWidget(label("Already queued items keep their saved settings.", "muted"), 1)
+        actions.addWidget(button(tr("Save defaults"), self.save_defaults, True, glyph="check"))
+        self.settings_presets_button = button(tr("Settings presets / backup…"), self.presets_dialog, glyph="saved")
+        actions.addWidget(self.settings_presets_button)
+        actions.addWidget(label(tr("Already queued items keep their saved settings."), "muted"), 1)
         layout.addLayout(actions)
-        self.tabs.currentChanged.connect(self.update_settings_summary)
         return widget
 
     def save_defaults(self):
         try:
             self.store.set_preference("settings", self.settings_panel.settings().to_dict())
             self.update_settings_summary()
-            self.show_notice("Download defaults saved.")
+            self.show_notice(tr("Download defaults saved."))
         except ValueError as exc:
-            self.show_notice(str(exc))
+            self.show_notice(tr(str(exc)))
 
     def update_settings_summary(self, *_, refresh_indicators=True):
-        panel = self.settings_panel
-        resolution = panel.height.currentText() if panel.format.currentData() in {"mp4", "webm"} else panel.bitrate.currentText()
-        self.settings_summary.setText(f"{panel.format.currentData().upper()} · {resolution} · {panel.mode.currentText()}")
+        if self._settings_panel is not None:
+            panel = self._settings_panel
+            fmt = panel.format.currentData()
+            resolution = panel.height.currentText() if fmt in {"mp4", "webm"} else panel.bitrate.currentText()
+            mode = panel.mode.currentText()
+        else:
+            settings = self._defaults
+            fmt = settings.format
+            resolution = f"{settings.height}p" if settings.height else tr("Best available")
+            if fmt in {"mp3", "m4a"}:
+                resolution = tr("{0} kbps", settings.audio_bitrate)
+            mode = tr({"sidecar": "Save separate files", "embed": "Embed + save separate files",
+                       "burn": "Burn into video + save files"}.get(settings.caption_mode, "No captions"))
+        self.settings_summary.setText(tr('{0} · {1} · {2}', fmt.upper(), resolution, mode))
+        self.settings_summary.setToolTip(self.settings_summary.text())
         if refresh_indicators:
             self.refresh_queue_settings()
 
     def shared_comparison_settings(self):
         try:
-            return self.settings_panel.settings().to_dict()
+            if self._settings_panel is None:
+                self._defaults.validate()
+                return self._defaults.to_dict()
+            return self._settings_panel.settings().to_dict()
         except ValueError:
             return None
 
-    @staticmethod
-    def queue_settings_indicator(settings, shared):
-        from .queue_ui import differences, display
-
-        if shared is None:
-            return "—", "Complete the shared settings to compare this job's saved values."
-        changes = differences(settings, shared)
-        if not changes:
-            return "Shared", "Matches the current shared settings. Queued jobs keep their saved values."
-        return "Custom", "Differences from current shared settings (shared → job):\n" + "\n".join(
-            f"{key.replace('_', ' ')}: {display(baseline)} → {display(value)}" for key, baseline, value in changes)
+    queue_settings_indicator = staticmethod(settings_indicator)
 
     def refresh_queue_settings(self):
         shared = self.shared_comparison_settings()
-        for queue in self.stage_queues.values():
-            for row in range(queue.rowCount()):
-                identifier = queue.item(row, 0)
-                cell = queue.item(row, 7)
-                job = self.store.get(identifier.data(Qt.ItemDataRole.UserRole)) if identifier else None
-                if job and cell:
-                    text, detail = self.queue_settings_indicator(job["settings"], shared)
-                    cell.setText(text)
-                    cell.setToolTip(detail)
+        if shared != self._shared_settings:
+            self._shared_settings = shared
+            self.filter_queues(set(self._queue_jobs))
 
     def refresh_models(self):
-        self.settings_panel.refresh_models(storage_folder(self.store), self.controller.model_workers,
-                                           self.controller.model_states)
+        if self._settings_panel is not None:
+            self._settings_panel.refresh_models(storage_folder(self.store), self.controller.model_workers,
+                                                self.controller.model_states)
 
     def use_model(self, key):
         self.settings_panel.use_model(key)
         self.tabs.setCurrentWidget(self.download_settings_page)
         self.settings_panel.pages.setCurrentIndex(2 if model_spec(key).get("task") == "translation" else 1)
         self.update_settings_summary()
-        self.show_notice(f"Selected {model_spec(key)['title']}. Save defaults or add a batch to remember it.")
+        self.show_notice(tr('Selected {0}. Save defaults or add a batch to remember it.', model_spec(key)['title']))
 
     def _history(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        layout.addWidget(label("History", "section"))
-        layout.addWidget(label("Completed, failed and cancelled jobs are retained across restarts.", "muted"))
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+        self.history_filters = SearchFilters()
+        self.history_filters.changed.connect(self.filter_history)
+        self.history_filters.toolbar.addWidget(button(tr("Import media…"), self.import_local_media, glyph="add", style="secondary"))
+        layout.addWidget(self.history_filters)
+        self.history_count = label("", "muted")
+        self.history_count.setWordWrap(False)
         controls = QHBoxLayout()
-        controls.addWidget(label("Sort by"))
+        controls.addWidget(label(tr("Sort by")))
         self.history_sort = QComboBox()
         for title, column, descending in (("Updated · newest first", 8, True), ("Updated · oldest first", 8, False),
                                            ("Added · newest first", 0, True), ("Added · oldest first", 0, False),
                                            ("Title · A–Z", 1, False), ("Title · Z–A", 1, True),
                                            ("Result · A–Z", 6, False), ("Format · A–Z", 2, False)):
-            self.history_sort.addItem(title, [column, descending])
-        self.history_sort.setAccessibleName("History sorting method")
-        self.history_sort.setPlaceholderText("Column sorting")
+            self.history_sort.addItem(tr(title), [column, descending])
+        self.history_sort.setAccessibleName(tr("History sorting method"))
+        self.history_sort.setPlaceholderText(tr("Column sorting"))
         controls.addWidget(self.history_sort)
+        controls.addSpacing(8)
+        controls.addWidget(self.history_count)
         controls.addStretch()
-        self.clear_selected_button = button("Clear selected history", self.clear_selected_history)
-        self.clear_cancelled_button = button("Clear cancelled history", self.clear_cancelled_history)
+        self.clear_selected_button = button(tr("Clear selected history"), self.clear_selected_history)
+        self.clear_cancelled_button = button(tr("Clear cancelled history"), self.clear_cancelled_history)
         for control in (self.clear_selected_button, self.clear_cancelled_button):
-            control.setToolTip("Clear history records only. Saved media, subtitles and partial files are kept.")
+            control.setToolTip(tr("Clear history records only. Saved media, subtitles and partial files are kept."))
             controls.addWidget(control)
         layout.addLayout(controls)
-        self.history = table(["#", "Title", "Format", "Download", "Captions", "Translation", "Result", "Output / error", "Updated"])
-        self.history.set_empty_message("Your library begins here", "Finished downloads and caption jobs will appear in History.")
-        self.history.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.history.horizontalHeader().setSectionResizeMode(7, QHeaderView.ResizeMode.Stretch)
-        self.history.setColumnWidth(0, 48)
-        for column in (2, 3, 4, 5, 6):
-            self.history.setColumnWidth(column, 95)
-        self.history.setColumnWidth(8, 170)
-        self.history.setSortingEnabled(True)
+        self._history_table = table(["#", "Title", "Format", "Download", "Captions", "Translation", "Result", "Output / error", "Updated"])
+        self._history_table.set_empty_message(tr("No history yet"), tr("Finished downloads and caption jobs will appear in History."), "history")
+        self._history_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self._history_table.horizontalHeader().setSectionResizeMode(7, QHeaderView.ResizeMode.Stretch)
+        for column, width in ((6, 96), (8, 171)):
+            self._history_table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
+            self._history_table.setColumnWidth(column, width)
+        self._history_table.setSortingEnabled(True)
+        self.history_layout = TableLayout(self._history_table, self.store, "history", required=(0, 1))
+        self.history_order = RowOrder(self._history_table, self.store, "history")
+        self._history_table.reorder_requested.connect(self.filter_history)
         self.history_sort.currentIndexChanged.connect(self.change_history_sort)
-        self.history.horizontalHeader().sortIndicatorChanged.connect(self.history_sort_changed)
-        self.history.itemSelectionChanged.connect(self.history_selected)
-        self.history.itemDoubleClicked.connect(self.show_history_details)
-        layout.addWidget(self.history)
+        self._history_table.horizontalHeader().sortIndicatorChanged.connect(self.history_sort_changed)
+        self._history_table.itemSelectionChanged.connect(self.history_selected)
+        self._history_table.itemDoubleClicked.connect(self.show_history_details)
+        layout.addWidget(self._history_table)
         row = QHBoxLayout()
-        row.addWidget(button("Open selected file", self.open_history_file))
-        row.addWidget(button("Open its folder", self.open_history_folder))
-        self.generate_captions_button = button("Generate captions", self.generate_history_captions)
-        self.generate_captions_button.setToolTip("Queue captions for all selected history items using current local model settings.")
+        row.addWidget(button(tr("Open file"), self.open_history_file, glyph="open"))
+        row.addWidget(button(tr("Open folder"), self.open_history_folder, glyph="folder"))
+        row.addWidget(button(tr("Edit notes…"), self.edit_history_notes, glyph="edit"))
+        self.restore_cancelled_button = button(tr("Restore cancelled to queue"), self.restore_cancelled_history, glyph="retry")
+        row.addWidget(self.restore_cancelled_button)
+        row.addStretch()
+        self.generate_captions_button = button(tr("Generate captions"), self.generate_history_captions,
+                                               glyph="captions", style="secondary")
+        self.generate_captions_button.setToolTip(tr("Queue captions for all selected history items using current local model settings."))
         row.addWidget(self.generate_captions_button)
-        row.addStretch()
+        caption_tools = button(tr("Caption tools"), lambda: None, glyph="down")
+        menu = QMenu(caption_tools)
+        for title, glyph, action in (
+            ("Correct / re-export captions", "edit", self.edit_history_captions),
+            ("Translate / add languages", "translate", self.translate_history),
+            ("Retry / regenerate language", "retry", self.retry_language),
+            ("Import SRT/VTT…", "file", self.import_subtitles),
+        ):
+            menu.addAction(icon(glyph), tr(title), action)
+        caption_tools.setMenu(menu)
+        row.addWidget(caption_tools)
         layout.addLayout(row)
-        row = QHBoxLayout()
-        row.addWidget(button("Correct / re-export captions", self.edit_history_captions))
-        row.addWidget(button("Translate / add languages", self.translate_history))
-        row.addWidget(button("Retry / regenerate language", self.retry_language))
-        row.addStretch()
-        layout.addLayout(row)
+        self.history_players = PlayerControls(self.store, self._history_job, self.show_notice)
+        layout.addWidget(self.history_players)
         return widget
 
     def _preferences(self) -> QWidget:
         widget = QWidget()
-        layout = QVBoxLayout(widget)
-        layout.addWidget(label("Preferences", "section"))
+        outer = QVBoxLayout(widget)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        content = QWidget()
+        scroll.setWidget(content)
+        outer.addWidget(scroll)
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(12)
+
+        def section(title, glyph):
+            panel = QFrame()
+            panel.setObjectName("card")
+            layout.addWidget(panel)
+            column = QVBoxLayout(panel)
+            column.setContentsMargins(16, 14, 16, 14)
+            column.setSpacing(10)
+            heading = QHBoxLayout()
+            badge = QLabel()
+            badge.setPixmap(icon(glyph, LILAC, 18).pixmap(18))
+            heading.addWidget(badge)
+            heading.addWidget(label(tr(title), "section"), 1)
+            column.addLayout(heading)
+            return column
+
+        general = section("General", "sliders")
         form = QFormLayout()
+        form.setHorizontalSpacing(24)
+        form.setVerticalSpacing(9)
         self.concurrency = QSpinBox()
         self.concurrency.setRange(1, 4)
         self.concurrency.setMaximumWidth(110)
+        self.concurrency.setMinimumHeight(32)
         self.concurrency.setValue(self.controller.limit)
         self.concurrency.valueChanged.connect(self.set_concurrency)
-        form.addRow("Concurrent downloads", self.concurrency)
-        layout.addLayout(form)
-        queue_options = button("Background, notifications and completion…", self.queue_options)
-        layout.addWidget(queue_options)
+        form.addRow(tr("Concurrent downloads"), self.concurrency)
+        self.interface_language = QComboBox()
+        self.interface_language.setMinimumHeight(32)
+        self.interface_language.setMaximumWidth(260)
+        self.interface_language.addItem(tr("English"), "en")
+        self.interface_language.addItem(tr("繁體中文"), "zh-Hant")
+        self.interface_language.setCurrentIndex(max(0, self.interface_language.findData(self.store.preference("interface_language", "en"))))
+        self.interface_language.currentIndexChanged.connect(self.change_language)
+        form.addRow(tr("Interface language (restart required)"), self.interface_language)
+        self.show_system_resources = QCheckBox(tr("Show whole-computer resource usage"))
+        self.show_application_resources = QCheckBox(tr("Show VideoDock resource usage (including model workers)"))
+        for control, key in ((self.show_system_resources, "show_system_resources"),
+                             (self.show_application_resources, "show_application_resources")):
+            control.setChecked(self.store.preference(key, True))
+            control.toggled.connect(lambda visible, key=key: self.set_resource_visibility(key, visible))
+            form.addRow("", control)
+        general.addLayout(form)
+        preferences_row = QHBoxLayout()
+        preferences_row.addWidget(button(tr("Settings presets / backup…"), self.presets_dialog, glyph="saved"))
+        preferences_row.addWidget(button(tr("Background, notifications and completion…"), self.queue_options, glyph="clock"))
+        preferences_row.addStretch()
+        general.addLayout(preferences_row)
+        general.addWidget(label(tr("Save defaults on Download settings, or add a batch to remember them. The queue opens paused after restart."), "muted"))
+        files = section("Media and storage", "folder")
         caption_actions = QHBoxLayout()
-        caption_actions.addWidget(button("Import local media for captions…", self.import_local_media))
-        caption_actions.addWidget(button("Import SRT/VTT…", self.import_subtitles))
+        caption_actions.addWidget(button(tr("Import local media for captions…"), self.import_local_media, glyph="film"))
+        caption_actions.addWidget(button(tr("Import SRT/VTT…"), self.import_subtitles, glyph="captions"))
+        caption_actions.addWidget(button(tr("Google Drive destination / backup…"), self.cloud_dialog, glyph="cloud"))
         caption_actions.addStretch()
-        layout.addLayout(caption_actions)
-        layout.addWidget(
-            label(
-                "Save defaults on Download settings, or add a batch to remember them. The queue opens paused after restart.",
-                "muted",
-            )
-        )
-        layout.addWidget(label("Dependencies", "section"))
+        files.addLayout(caption_actions)
+        tools = section("Dependencies", "settings")
+        self._dependency_probe = None
         self.dependencies = QPlainTextEdit()
         self.dependencies.setReadOnly(True)
-        self.dependencies.setPlainText(
-            "\n\n".join(f"{name}: {value}" for name, value in dependency_report().items())
-        )
-        layout.addWidget(self.dependencies)
-        layout.addWidget(
+        self.dependencies.setMinimumHeight(118)
+        self.dependencies.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.dependencies.setPlaceholderText(tr("Checking dependencies…"))
+        tools.addWidget(self.dependencies)
+        tools.addWidget(
             label(
-                "Windows builds bundle FFmpeg, ffprobe, a JavaScript runtime, and the YouTube engine. "
-                "Source installations can place these executables in vendor/ or on PATH.",
+                tr("Windows builds bundle FFmpeg, ffprobe, a JavaScript runtime, and the YouTube engine. "
+                "Source installations can place these executables in vendor/ or on PATH."),
                 "muted",
             )
         )
         row = QHBoxLayout()
-        row.addWidget(button("Refresh dependencies", self.refresh_dependencies))
-        self.check_update_button = button("Check engine update", self.check_update)
-        self.install_update_button = button("Install verified update", self.install_update)
+        self.refresh_tools_button = button(tr("Refresh dependencies"), self.refresh_dependencies, glyph="retry")
+        row.addWidget(self.refresh_tools_button)
+        self.check_update_button = button(tr("Check engine update"), self.check_update, glyph="search")
+        self.install_update_button = button(tr("Install verified update"), self.install_update)
         self.install_update_button.setEnabled(False)
         row.addWidget(self.check_update_button)
         row.addWidget(self.install_update_button)
         row.addStretch()
-        layout.addLayout(row)
+        tools.addLayout(row)
         self.update_info = label(
-            "Updates use official yt-dlp releases and verify SHA-256 before installation.", "muted"
+            tr("Updates use official yt-dlp releases and verify SHA-256 before installation."), "muted"
         )
-        layout.addWidget(self.update_info)
+        tools.addWidget(self.update_info)
         layout.addStretch()
-        layout.addWidget(label(f"VideoDock {__version__}", "muted"))
+        layout.addWidget(label(tr('VideoDock {0}', __version__), "muted"))
         return widget
 
     def show_notice(self, message: str):
         self.notice.setText(message[:1200])
+        self.notice.setToolTip(message[:4000])
+
+    def change_language(self, *_):
+        self.store.set_preference("interface_language", self.interface_language.currentData())
+        self.show_notice(tr("Interface language saved. Restart VideoDock to apply it."))
+
+    def refresh_resource_visibility(self):
+        self.resources.setVisible(self.store.preference("show_system_resources", True))
+        self.app_resources.setVisible(self.store.preference("show_application_resources", True))
+        self.shell.monitors.setVisible(not self.resources.isHidden() or not self.app_resources.isHidden())
+
+    def set_resource_visibility(self, key, visible):
+        self.store.set_preference(key, visible)
+        self.refresh_resource_visibility()
+
+    def presets_dialog(self):
+        from .presets_ui import PresetDialog
+        dialog = PresetDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def apply_preferences(self):
+        self.settings_panel.load(DownloadSettings.from_dict(self.store.preference("settings", {})))
+        self.destination.setText(self.store.preference("destination", self.destination.text()))
+        self.playlist_folders.setChecked(self.store.preference("playlist_folders", True))
+        self.concurrency.setValue(self.store.preference("concurrency", 2))
+        for control, stage in ((self.auto_caption, "caption"), (self.auto_translation, "translation")):
+            control.setChecked(self.store.preference("auto_start_" + stage, False))
+        self.interface_language.setCurrentIndex(max(0, self.interface_language.findData(self.store.preference("interface_language", "en"))))
+        for control, key in ((self.show_system_resources, "show_system_resources"),
+                             (self.show_application_resources, "show_application_resources")):
+            control.setChecked(self.store.preference(key, True))
+        self.refresh_resource_visibility()
+        self.shell.sidebar.compact = self.store.preference("sidebar_compact", False)
+        self.shell.sidebar.adapt(self.width())
+        for presentation in self.table_layouts():
+            presentation.apply(self.store.preference("table_layout_" + presentation.key, {}))
+        self.preview_pane.toggle.setChecked(self.store.preference("preview_minimized", False))
+        self.queue_pane.toggle.setChecked(self.store.preference("queue_minimized", False))
+        sizes = self.store.preference("download_splitter", None)
+        if sizes:
+            self.download_splitter.setSizes(sizes)
+        link_sizes = self.store.preference("preview_link_splitter", None)
+        if link_sizes:
+            self.preview_link_splitter.setSizes(link_sizes)
+        self.refresh_jobs()
+
+    def cloud_dialog(self):
+        from .drive_ui import DriveDialog
+        if not hasattr(self, "cloud_options"):
+            self.cloud_options = DriveDialog(self)
+        self.cloud_options.refresh()
+        self.cloud_options.show()
+        self.cloud_options.raise_()
+
+    def update_cloud_summary(self):
+        config = self.store.preference("drive", {})
+        self.cloud_summary.setVisible(config.get("enabled", False))
+        self.cloud_summary.setText(tr("Google Drive destination · local staging retained" if config.get("mode") == "destination"
+                                   else "Google Drive backup · automatic upload after completion"))
 
     def _background_request(self, request: dict, handler):
         if self.background:
-            self.show_notice("A preview or engine operation is already running.")
+            self.show_notice(tr("A preview or engine operation is already running."))
             return
         worker = WorkerProcess(request, self)
         self.background = worker
@@ -1011,72 +1490,119 @@ class MainWindow(QMainWindow):
         worker.ended.connect(lambda code: self._background_done(worker, code))
         self.preview_button.setEnabled(False)
         self.detail_button.setEnabled(False)
-        self.stop_preview.setEnabled(request["action"] in {"inspect", "detail"})
+        previewing = request["action"] in {"inspect", "detail"}
+        self.preview_button.setHidden(previewing)
+        self.stop_preview.setEnabled(previewing)
+        self.stop_preview.setVisible(previewing)
+        self._update_clear_button()
         self.check_update_button.setEnabled(False)
         self.install_update_button.setEnabled(False)
         worker.start()
 
     def _background_done(self, worker: WorkerProcess, code: int):
+        self.flush_preview()
         self.background = None
         self.saved_list_selected()
         if worker.request["action"] == "update_install":
             self.controller.maintenance = False
             self.refresh_jobs()
         self.preview_button.setEnabled(True)
+        self.preview_button.show()
+        self.stop_preview.hide()
+        self._update_clear_button()
         self.detail_button.setEnabled(0 <= self.preview.currentRow() < len(self.items))
         self.stop_preview.setEnabled(False)
         self.check_update_button.setEnabled(True)
         self.install_update_button.setEnabled(self.release is not None)
         if code and worker.errors:
-            self.show_notice(worker.errors)
+            self.show_notice(tr(worker.errors))
         worker.deleteLater()
         self._close_when_idle()
 
     def cancel_background(self):
         if self.background:
             self.background.cancel()
-            self.show_notice("Stopping preview…")
+            self.show_notice(tr("Stopping preview…"))
 
     def inspect(self):
         try:
             urls = parse_urls(self.urls.toPlainText())
         except ValueError as exc:
-            self.show_notice(str(exc))
+            self.show_notice(tr(str(exc)))
             return
         if self.background:
             return
         self.reset_preview()
-        self.show_notice("Inspecting links and playlists…")
-        self._background_request({"action": "inspect", "urls": urls}, self._preview_event)
+        self.show_notice(tr("Inspecting links and playlists…"))
+        self._background_request({"action": "inspect", "urls": urls}, self._stream_preview)
 
     def reset_preview(self):
-        self.items.clear()
+        self.preview_timer.stop()
+        if self.network is not None:
+            self.network.cancel()
+            self.network.cache.clear()
+        self.pending_preview.clear()
+        self.preview_order.reset()
+        self.preview_rows.reset()
         self.preview_errors.clear()
         self.preview_warnings.clear()
         self.overrides.clear()
-        self.preview.setRowCount(0)
         self.preview_selected()
         self.update_preview_controls()
         self.range_playlist.clear()
-        self.range_playlist.addItem("All playlists", "")
+        self.range_playlist.addItem(tr("All playlists"), "")
+        self.preview_playlist.clear()
+        self.preview_playlist.addItem(tr("All playlists"), "")
 
     def checked_preview_items(self):
-        return [item for row, item in enumerate(self.items)
-                if self.preview.item(row, 0).checkState() == Qt.CheckState.Checked]
+        return [self.items[index] for index in self.preview_rows.selected_indices()]
+
+    def preview_index(self, row=None):
+        row = self.preview.currentRow() if row is None else row
+        cell = self.preview.item(row, 0) if row >= 0 else None
+        return cell.data(Qt.ItemDataRole.UserRole) if cell else -1
+
+    def preview_row(self, index):
+        return self.preview_rows.visual_row(index)
+
+    def reset_preview_filters(self):
+        with (QSignalBlocker(self.preview_search), QSignalBlocker(self.preview_playlist),
+              QSignalBlocker(self.preview_state), QSignalBlocker(self.preview_checked)):
+            self.preview_search.clear()
+            self.preview_playlist.setCurrentIndex(0)
+            self.preview_state.setCurrentIndex(0)
+            self.preview_checked.setChecked(False)
+        self.filter_preview()
+
+    def _preview_sorted(self, *_):
+        if self.preview_rows.filtered and not self.preview.signalsBlocked():
+            self.filter_preview()
+
+    def filter_preview(self, *_):
+        query = dict(text=self.preview_search.text(), playlist=self.preview_playlist.currentData(),
+                     state=self.preview_state.currentData(), checked=self.preview_checked.isChecked())
+        self.preview_rows.filter(query)
+        self.update_preview_controls()
+
+    def refresh_preview_states(self, jobs=None):
+        if self.preview_rows.refresh_states(jobs):
+            self.filter_preview()
 
     def refresh_saved_lists(self, selected_id=None):
         selected_id = selected_id or self.saved_lists.currentData() or self.store.preference("selected_saved_list", "")
         self.saved_lists.blockSignals(True)
         self.saved_lists.clear()
-        self.saved_lists.addItem("Choose a saved list…", "")
+        self.saved_lists.addItem(tr("Choose a saved list…"), "")
         for saved in self.store.saved_lists():
             kind = "Favorite" if saved["kind"] == "favorite" else "Custom"
             # Limit the display length while retaining the full name in the tooltip/editor.
-            self.saved_lists.addItem(f"{kind} · {saved['name'][:55]} ({saved['count']})", saved["id"])
+            self.saved_lists.addItem(tr('{0} · {1} ({2})', kind, saved['name'][:55], saved['count']), saved["id"])
             self.saved_lists.setItemData(self.saved_lists.count() - 1, saved["name"], Qt.ItemDataRole.ToolTipRole)
         self.saved_lists.setCurrentIndex(max(0, self.saved_lists.findData(selected_id)))
         self.saved_lists.blockSignals(False)
         self.saved_list_selected()
+        if hasattr(self, "_library") and self._library.ready:
+            self._library.refresh()
 
     def saved_list_selected(self, *_):
         selected = bool(self.saved_lists.currentData())
@@ -1085,7 +1611,8 @@ class MainWindow(QMainWindow):
             self.store.set_preference("selected_saved_list", identifier)
         self.load_list_button.setEnabled(selected and self.background is None)
         self.edit_list_button.setEnabled(selected)
-        self.add_to_list_button.setEnabled(selected and hasattr(self, "preview") and bool(self.checked_preview_items()))
+        self.update_list_button.setEnabled(selected and self.background is None)
+        self.add_to_list_button.setEnabled(selected and hasattr(self, "preview_rows") and bool(self.preview_rows.checked))
 
     def save_preview_list(self):
         items = self.checked_preview_items()
@@ -1100,40 +1627,57 @@ class MainWindow(QMainWindow):
                     sources = []
                 identifier = self.store.create_saved_list(dialog.name.text(), dialog.kind.currentData(), sources, included)
                 self.refresh_saved_lists(identifier)
-                self.show_notice(f"Saved {len(self.store.saved_list(identifier)['items'])} entries. "
-                                 "Preview any links and use Add selected to extend this list.")
+                self.show_notice(tr('Saved {0} entries. Preview any links and use Add selected to extend this list.', len(self.store.saved_list(identifier)['items'])))
             except ValueError as exc:
-                self.show_notice(str(exc))
+                self.show_notice(tr(str(exc)))
         dialog.deleteLater()
+
+    def update_saved_list(self):
+        identifier = self.saved_lists.currentData()
+        if not identifier or self.background:
+            return
+        try:
+            dialog = PlaylistUpdateDialog(self.store, identifier, self, preview_items=self.checked_preview_items())
+        except ValueError as exc:
+            self.refresh_saved_lists()
+            self.show_notice(tr(str(exc)))
+            return
+        dialog.changed.connect(self.refresh_saved_lists)
+        dialog.changed.connect(lambda _: self.library.refresh())
+        self.playlist_update_dialog = dialog
+        self.desktop.check_countdown()
+        try:
+            dialog.exec()
+        finally:
+            self.playlist_update_dialog = None
+            dialog.deleteLater()
+            self._close_when_idle()
 
     def add_to_saved_list(self):
         identifier = self.saved_lists.currentData()
         if not identifier:
-            self.show_notice("Choose a saved list first, or use Save as… to create one.")
+            self.show_notice(tr("Choose a saved list first, or use Save as… to create one."))
             return
         try:
             added, skipped = self.store.add_saved_items(identifier, self.checked_preview_items())
             self.refresh_saved_lists(identifier)
-            self.show_notice(f"Added {added} entries to the saved list; {skipped} already present. "
-                             "Load list to preview the saved entries.")
+            self.show_notice(tr('Added {0} entries to the saved list; {1} already present. Load list to preview the saved entries.', added, skipped))
         except ValueError as exc:
-            self.show_notice(str(exc))
+            self.show_notice(tr(str(exc)))
 
     def load_saved_list(self):
         if self.background:
-            self.show_notice("Wait for the current preview or engine operation to finish before loading a list.")
+            self.show_notice(tr("Wait for the current preview or engine operation to finish before loading a list."))
             return
         saved = self.store.saved_list(self.saved_lists.currentData())
         if not saved:
             return
         self.reset_preview()
         self.urls.setPlainText("\n".join(item["url"] for item in saved["items"]))
-        for item in saved["items"]:
-            self._preview_event({"type": "item", "item": item})
+        self._append_preview(saved["items"])
         self.saved_lists_button.setChecked(False)
         self.preview_scroll.verticalScrollBar().setValue(0)
-        self.show_notice(f"Loaded {len(saved['items'])} saved entries from {saved['name']}. "
-                         "Current download settings apply. Inspect selected to refresh formats and caption languages.")
+        self.show_notice(tr('Loaded {0} saved entries from {1}. Current download settings apply. Inspect selected to refresh formats and caption languages.', len(saved['items']), saved['name']))
 
     def edit_saved_list(self):
         identifier = self.saved_lists.currentData()
@@ -1144,75 +1688,95 @@ class MainWindow(QMainWindow):
         dialog.exec()
         dialog.deleteLater()
 
+    def _stream_preview(self, event):
+        # A worker can deliver thousands of playlist entries in a single pipe read.
+        if event["type"] == "item":
+            self.pending_preview.append(event["item"])
+            if not self.preview_timer.isActive():
+                self.preview_timer.start()
+        else:
+            self.flush_preview()
+            self._preview_event(event)
+
+    def flush_preview(self):
+        self.preview_timer.stop()
+        if self.pending_preview:
+            batch, self.pending_preview = self.pending_preview, []
+            self._append_preview(batch)
+
+    def _append_preview(self, items):
+        entries, playlists = [], {}
+        for item in items:
+            try:
+                validate_url(item.get("url") or "")
+            except ValueError:
+                self.show_notice(tr("An unavailable playlist entry was skipped."))
+                continue
+            entries.append(item)
+            if item.get("playlist"):
+                playlists[item.get("playlist_key") or item["playlist"]] = item["playlist"]
+        if not entries:
+            return
+        for key, title in playlists.items():
+            if self.range_playlist.findData(key) < 0:
+                self.range_playlist.addItem(title, key)
+                self.preview_playlist.addItem(title, key)
+        manual = self.preview_order.manual
+        self.preview_rows.append(entries, manual)
+        if manual:
+            self.preview_order.apply()
+        self.filter_preview()
+        self.show_notice(tr('{0} videos found. Select entries to download.', len(self.items)))
+
     def _preview_event(self, event: dict):
         if event["type"] == "item":
-            item = event["item"]
-            if not item.get("url", "").startswith(("http://", "https://")):
-                self.show_notice("An unavailable playlist entry was skipped.")
-                return
-            row = len(self.items)
-            self.items.append(item)
-            if item.get("playlist"):
-                key = item.get("playlist_key") or item["playlist"]
-                if self.range_playlist.findData(key) < 0:
-                    self.range_playlist.addItem(item["playlist"], key)
-            self.preview.insertRow(row)
-            selected = QTableWidgetItem()
-            selected.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
-            selected.setCheckState(Qt.CheckState.Checked)
-            self.preview.setItem(row, 0, selected)
-            for col, text in enumerate(
-                [
-                    str(item["index"] or row + 1),
-                    item["title"],
-                    duration_text(item["duration"]),
-                    item["playlist"],
-                ],
-                1,
-            ):
-                self.preview.setItem(row, col, QTableWidgetItem(text))
-            self.show_notice(f"{len(self.items)} videos found. Select entries to download.")
-            self.update_preview_controls()
+            self._append_preview([event["item"]])
         elif event["type"] in {"error", "inspection_error"}:
             self.preview_errors.append(event["message"])
-            self.show_notice(event["message"])
+            self.show_notice(tr(event["message"]))
         elif event["type"] == "warning":
             self.preview_warnings.append(event["message"])
-            self.show_notice(event["message"])
+            self.show_notice(tr(event["message"]))
         elif event["type"] == "done":
             if self.preview_errors:
                 self.show_notice(
-                    f"{len(self.items)} videos found; {len(self.preview_errors)} links failed. "
-                    + "\n".join(self.preview_errors)
+                    tr(f"{len(self.items)} videos found; {len(self.preview_errors)} links failed. "
+                    + "\n".join(self.preview_errors))
                 )
             elif self.preview_warnings:
-                self.show_notice(f"{len(self.items)} videos found. " + "\n".join(self.preview_warnings))
+                self.show_notice(tr(f"{len(self.items)} videos found. " + "\n".join(self.preview_warnings)))
             elif not self.items:
-                self.show_notice("No downloadable videos found. Check the links or source availability.")
+                self.show_notice(tr("No downloadable videos found. Check the links or source availability."))
 
     def import_urls(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Import links", "", "Text files (*.txt);;All files (*)")
+        path, _ = QFileDialog.getOpenFileName(self, tr("Import links"), "", "Text files (*.txt);;All files (*)")
         if path:
             try:
+                self.focus_links()
                 self.urls.setPlainText(Path(path).read_text(encoding="utf-8-sig"))
             except (OSError, UnicodeError) as exc:
-                self.show_notice(f"Cannot read the link file: {exc}")
+                self.show_notice(tr('Cannot read the link file: {0}', exc))
 
     def select_all(self, checked: bool):
-        for row in range(self.preview.rowCount()):
-            self.preview.item(row, 0).setCheckState(
-                Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
-            )
+        self.preview_rows.select(set(range(len(self.items))) if checked else set())
+        self.filter_preview()
 
     def update_preview_controls(self, item=None):
-        if item is not None and item.column() != 0:
-            return
-        count = sum(self.preview.item(row, 0) is not None
-                    and self.preview.item(row, 0).checkState() == Qt.CheckState.Checked
-                    for row in range(self.preview.rowCount()))
-        self.preview_count.setText(f"{count} selected")
+        if item is not None:
+            if item.column() != 0:
+                return
+            self.preview_rows.check_changed(item)
+            if self.preview_checked.isChecked():
+                self.filter_preview()
+                return
+        count = len(self.preview_rows.checked)
+        visible = len(self.items) - self.preview_rows.hidden
+        self.preview_actions.setVisible(bool(self.items))
+        self._update_clear_button()
+        self.preview_count.setText(tr('{0} selected', count))
+        self.preview_count.setToolTip(tr('{0}/{1} shown. Hidden checked entries remain selected.', visible, len(self.items)))
         self.enqueue_button.setEnabled(count > 0)
-        self.saved_list_selected()
+        self.add_to_list_button.setEnabled(count > 0 and bool(self.saved_lists.currentData()))
 
     def interval_rows(self) -> list[int]:
         ranges = parse_intervals(self.intervals.text())
@@ -1232,74 +1796,57 @@ class MainWindow(QMainWindow):
         try:
             selected = set(self.interval_rows())
             playlist = self.range_playlist.currentData()
-            for row, item in enumerate(self.items):
-                if item.get("playlist") and (
-                    not playlist or (item.get("playlist_key") or item["playlist"]) == playlist
-                ):
-                    self.preview.item(row, 0).setCheckState(
-                        Qt.CheckState.Checked if row in selected else Qt.CheckState.Unchecked
-                    )
-            self.show_notice(f"Selected {len(selected)} playlist entries in the requested ranges.")
+            retained = {i for i in self.preview_rows.checked
+                        if not self.items[i].get("playlist") or
+                        (playlist and (self.items[i].get("playlist_key") or self.items[i]["playlist"]) != playlist)}
+            self.preview_rows.select(retained | selected)
+            self.filter_preview()
+            self.show_notice(tr('Selected {0} playlist entries in the requested ranges.', len(selected)))
         except ValueError as exc:
-            self.show_notice(str(exc))
+            self.show_notice(tr(str(exc)))
 
     def enqueue_intervals(self):
         try:
             self.enqueue(self.interval_rows())
         except ValueError as exc:
-            self.show_notice(str(exc))
+            self.show_notice(tr(str(exc)))
 
     def preview_selected(self):
-        row = self.preview.currentRow()
+        row = self.preview_index()
         has_item = 0 <= row < len(self.items)
         self.detail_button.setEnabled(has_item and self.background is None)
         self.override_button.setEnabled(has_item)
-        if row < 0 or row >= len(self.items):
-            self.thumbnail_generation += 1
+        self.thumbnail.setVisible(has_item)
+        if not has_item:
+            if self.network is not None:
+                self.network.cancel()
             self.thumbnail.clear()
-            self.thumbnail.setText("VIDEO")
-            self.preview_description.setText("Preview titles, choose playlist entries, then add them to the queue.")
-            self.preview_description.setToolTip("")
-            if hasattr(self, "settings_panel"):
-                self.settings_panel.set_details(None)
+            self.preview_description.clear()
+            self.preview_description.setToolTip(tr(""))
+            if self._settings_panel is not None:
+                self._settings_panel.set_details(None)
             return
         item = self.items[row]
         self.preview_description.setText(
-            f"{item['title']}\n{item.get('uploader') or item.get('playlist') or ''}"
+            tr('{0}\n{1}', item['title'], item.get('uploader') or item.get('playlist') or '')
         )
-        self.preview_description.setToolTip(self.preview_description.text())
-        self.settings_panel.set_details(item)
-        self.thumbnail_generation += 1
-        generation = self.thumbnail_generation
-        self.thumbnail.clear()
-        self.thumbnail.setText("VIDEO")
-        url = item.get("thumbnail", "")
-        if url.startswith(("http://", "https://")):
-            request = QNetworkRequest(QUrl(url))
-            request.setTransferTimeout(15000)
-            reply = self.network.get(request)
-
-            def finish():
-                if generation == self.thumbnail_generation:
-                    pixmap = QPixmap()
-                    if pixmap.loadFromData(bytes(reply.readAll())):
-                        self.thumbnail.setPixmap(
-                            pixmap.scaled(
-                                self.thumbnail.size(),
-                                Qt.AspectRatioMode.KeepAspectRatio,
-                                Qt.TransformationMode.SmoothTransformation,
-                            )
-                        )
-                reply.deleteLater()
-
-            reply.finished.connect(finish)
+        self.preview_description.setToolTip(tr(self.preview_description.text()))
+        if self._settings_panel is not None:
+            self._settings_panel.set_details(item)
+        self.thumbnail.setPixmap(icon("film", MUTED, 18).pixmap(18))
+        url = item.get("thumbnail") or ""
+        if url and self.network is None:
+            from .thumbnails import ThumbnailLoader
+            self.network = ThumbnailLoader(self.thumbnail)
+        if self.network is not None:
+            self.network.select(url)
 
     def inspect_selected(self):
-        row = self.preview.currentRow()
+        row = self.preview_index()
         if row < 0:
-            self.show_notice("Select a preview row to inspect available formats and captions.")
+            self.show_notice(tr("Select a preview row to inspect available formats and captions."))
             return
-        self.show_notice("Inspecting the selected video…")
+        self.show_notice(tr("Inspecting the selected video…"))
 
         def handler(event: dict):
             if event["type"] == "detail":
@@ -1310,24 +1857,32 @@ class MainWindow(QMainWindow):
                     playlist_key=self.items[row].get("playlist_key", ""),
                 )
                 self.items[row] = item
-                self.preview.item(row, 2).setText(item["title"])
-                self.preview.item(row, 3).setText(duration_text(item["duration"]))
+                self.preview_rows.keys[row] = canonical_url(item["url"])
+                self.preview.setSortingEnabled(False)
+                visual = self.preview_row(row)
+                self.preview.item(visual, 2).setText(item["title"])
+                self.preview.item(visual, 2).setToolTip(item["title"])
+                self.preview.item(visual, 5).setText(tr(self.preview_rows.downloads.state(self.preview_rows.keys[row])))
+                self.preview.item(visual, 3).setText(duration_text(item["duration"]))
+                self.preview.item(visual, 3).setData(Qt.ItemDataRole.UserRole + 1, item.get("duration") if item.get("duration") is not None else -1)
+                self.preview.setSortingEnabled(not self.preview_order.manual)
+                self.filter_preview()
                 self.preview_selected()
-                self.show_notice("Formats and caption languages loaded for the selected video.")
+                self.show_notice(tr("Formats and caption languages loaded for the selected video."))
             elif event["type"] == "error":
-                self.show_notice(event["message"])
+                self.show_notice(tr(event["message"]))
 
         self._background_request({"action": "detail", "url": self.items[row]["url"]}, handler)
 
     def override_selected(self):
-        row = self.preview.currentRow()
+        row = self.preview_index()
         if row < 0:
-            self.show_notice("Select a preview row to change its download settings.")
+            self.show_notice(tr("Select a preview row to change its download settings."))
             return
         try:
             settings = self.overrides.get(row) or self.settings_panel.settings()
         except ValueError as exc:
-            self.show_notice(str(exc))
+            self.show_notice(tr(str(exc)))
             return
         dialog = OverrideDialog(settings, self.items[row], self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
@@ -1336,80 +1891,88 @@ class MainWindow(QMainWindow):
 
     def preview_settings_menu(self, position):
         menu = QMenu(self.preview)
-        menu.addAction("Compare item settings with shared…", self.compare_preview)
+        menu.addAction(tr("Compare item settings with shared…"), self.compare_preview)
         menu.exec(self.preview.viewport().mapToGlobal(position))
+        menu.deleteLater()
 
     def compare_preview(self):
         from .queue_ui import ComparisonDialog
         try:
             shared = self.settings_panel.settings().to_dict()
-            rows = [index.row() for index in self.preview.selectionModel().selectedRows()]
+            rows = [self.preview_index(index.row()) for index in self.preview.selectionModel().selectedRows()]
             if not rows:
                 rows = list(range(len(self.items)))
             entries = [(self.items[row]["title"], self.overrides[row].to_dict() if row in self.overrides else shared)
                        for row in rows]
-            ComparisonDialog(entries, shared, self).exec()
+            run_dialog(ComparisonDialog(entries, shared, self))
         except ValueError as exc:
-            self.show_notice(str(exc))
+            self.show_notice(tr(str(exc)))
 
     def bulk_edit_jobs(self):
         from .queue_ui import BulkSettingsDialog
         jobs = [self.store.get(identifier) for identifier in self.selected_job_ids()]
         if not jobs or any(not job or job["status"] not in PENDING or job["removed"]
                            or job["id"] in self.controller.worker_ids() for job in jobs):
-            self.show_notice("Select pending jobs without active workers to edit their settings.")
+            self.show_notice(tr("Select pending jobs without active workers to edit their settings."))
             return
         try:
-            BulkSettingsDialog(jobs, self.settings_panel.settings().to_dict(), self).exec()
+            run_dialog(BulkSettingsDialog(jobs, self.settings_panel.settings().to_dict(), self))
         except ValueError as exc:
-            self.show_notice(str(exc))
+            self.show_notice(tr(str(exc)))
 
     def compare_jobs(self):
         from .queue_ui import ComparisonDialog
         jobs = [self.store.get(identifier) for identifier in self.selected_job_ids()]
         if not jobs:
-            self.show_notice("Select queue entries to compare their saved settings.")
+            self.show_notice(tr("Select queue entries to compare their saved settings."))
             return
         try:
-            ComparisonDialog([(job["title"], job["settings"]) for job in jobs if job],
-                             self.settings_panel.settings().to_dict(), self).exec()
+            run_dialog(ComparisonDialog([(job["title"], job["settings"]) for job in jobs if job],
+                                        self.settings_panel.settings().to_dict(), self))
         except ValueError as exc:
-            self.show_notice(str(exc))
+            self.show_notice(tr(str(exc)))
+
+    def prioritize_jobs(self):
+        try:
+            self.store.prioritize(self.selected_job_ids(), stage=self.current_stage(), exclude=self.controller.worker_ids())
+        except ValueError as exc:
+            self.show_notice(tr(str(exc)))
+        self.refresh_jobs()
 
     def reorder_jobs(self, identifiers, before, stage):
         try:
             self.store.reorder(identifiers, before, stage=stage, exclude=self.controller.worker_ids())
         except ValueError as exc:
-            self.show_notice(str(exc))
+            self.show_notice(tr(str(exc)))
         self.refresh_jobs()
 
     def queue_schedules(self):
         from .queue_ui import ScheduleDialog
-        ScheduleDialog(self.store, self).exec()
+        run_dialog(ScheduleDialog(self.store, self))
 
     def queue_options(self):
         from .queue_ui import QueueOptionsDialog
-        QueueOptionsDialog(self).exec()
+        run_dialog(QueueOptionsDialog(self))
 
     def hide_to_tray(self):
         if self.desktop.available:
             self.hide()
         else:
-            self.show_notice("A system tray is unavailable. Keep VideoDock open for background work.")
+            self.show_notice(tr("A system tray is unavailable. Keep VideoDock open for background work."))
 
     def show_timeline(self):
         identifiers = self.selected_job_ids()
         if identifiers:
             self.timeline_dialog(identifiers[0])
         else:
-            self.show_notice("Select a job to view its timeline.")
+            self.show_notice(tr("Select a job to view its timeline."))
 
     def timeline_dialog(self, identifier):
         job = self.store.get(identifier)
         if not job:
             return
         dialog = QDialog(self)
-        dialog.setWindowTitle("Job timeline — " + job["title"])
+        dialog.setWindowTitle(tr("Job timeline — " + job["title"]))
         dialog.resize(900, 580)
         layout = QVBoxLayout(dialog)
         text = QPlainTextEdit()
@@ -1425,22 +1988,18 @@ class MainWindow(QMainWindow):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
-        dialog.exec()
+        run_dialog(dialog)
 
     def browse_destination(self):
-        folder = QFileDialog.getExistingDirectory(self, "Choose destination", self.destination.text())
+        folder = QFileDialog.getExistingDirectory(self, tr("Choose destination"), self.destination.text())
         if folder:
             self.destination.setText(folder)
 
     def enqueue(self, selected=None):
         if selected is None or isinstance(selected, bool):
-            selected = [
-                index
-                for index in range(len(self.items))
-                if self.preview.item(index, 0).checkState() == Qt.CheckState.Checked
-            ]
+            selected = self.preview_rows.selected_indices()
         if not selected:
-            self.show_notice("Select at least one preview entry.")
+            self.show_notice(tr("Select at least one preview entry."))
             return
         try:
             settings = self.settings_panel.settings()
@@ -1448,6 +2007,7 @@ class MainWindow(QMainWindow):
             if not destination:
                 raise ValueError("Choose a destination folder.")
             check_destination(Path(destination).expanduser().resolve())
+            drive = self.store.preference("drive", {})
             added, skipped = self.store.enqueue(
                 [self.items[index] for index in selected],
                 settings,
@@ -1459,21 +2019,24 @@ class MainWindow(QMainWindow):
                 },
                 self.playlist_folders.isChecked(),
                 self.duplicates.isChecked(),
+                drive=drive if drive.get("enabled") else None,
             )
             self.store.set_preference("settings", settings.to_dict())
             self.store.set_preference("playlist_folders", self.playlist_folders.isChecked())
             if self.remember_destination.isChecked():
                 self.store.set_preference("destination", str(Path(destination).expanduser().resolve()))
             self.show_notice(
-                f"Added {added} jobs. Skipped {skipped} duplicates. "
-                + ("Queue is running." if self.controller.running else "Click Start queue to download.")
+                tr(f"Added {added} jobs. Skipped {skipped} duplicates. "
+                + ("Queue is running." if self.controller.running else "Click Start queue to download."))
             )
             self.refresh_jobs()
             self.controller.pump()
         except (OSError, ValueError) as exc:
-            self.show_notice(str(exc))
+            self.show_notice(tr(str(exc)))
 
     def selected_job_ids(self) -> list[str]:
+        if self.tabs.currentWidget() is self._queue_page and self._queue_page.ready:
+            return self._queue_page.selected_ids()
         queue = self.queue_tabs.currentWidget()
         return [
             queue.item(index.row(), 0).data(Qt.ItemDataRole.UserRole)
@@ -1481,10 +2044,20 @@ class MainWindow(QMainWindow):
         ]
 
     def current_stage(self):
+        if self.tabs.currentWidget() is self._queue_page and self._queue_page.ready:
+            return tuple(self._queue_page.queues)[self._queue_page.tabs.currentIndex()]
         return tuple(self.stage_queues)[self.queue_tabs.currentIndex()]
 
     def queue_changed(self, *_):
-        self.refresh_jobs()
+        running = self.controller.stage_running(self.current_stage())
+        self.start_button.setEnabled(not running and not self.controller.maintenance)
+        self.start_button.setVisible(not running)
+        self.pause_button.setEnabled(running)
+        self.pause_button.setVisible(running)
+        if self._queue_page.ready:
+            self._queue_page.start.setEnabled(self.start_button.isEnabled())
+            self._queue_page.pause.setEnabled(running)
+        self.job_selected()
 
     def show_queue(self, stage):
         self.tabs.setCurrentIndex(0)
@@ -1493,9 +2066,9 @@ class MainWindow(QMainWindow):
     def open_destination(self):
         path = Path(self.destination.text().strip()).expanduser().resolve()
         if not self.destination.text().strip() or not path.is_dir():
-            self.show_notice("Choose an existing Save to folder before opening it.")
+            self.show_notice(tr("Choose an existing Save to folder before opening it."))
         elif not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
-            self.show_notice("Windows could not open the Save to folder.")
+            self.show_notice(tr("Windows could not open the Save to folder."))
 
     def selected_history_ids(self):
         return [self.history.item(index.row(), 0).data(Qt.ItemDataRole.UserRole)
@@ -1503,23 +2076,43 @@ class MainWindow(QMainWindow):
 
     def history_selected(self):
         owned = set(self.controller.active) | {self.controller.caption_id}
-        self.clear_selected_button.setEnabled(any(identifier not in owned for identifier in self.selected_history_ids()))
+        selectable = set(self.selected_history_ids()) - owned
+        self.clear_selected_button.setEnabled(bool(selectable))
+        cancelled = bool(selectable & self._cancelled_ids)
+        self.restore_cancelled_button.setEnabled(cancelled)
+        self.restore_cancelled_button.setVisible(cancelled)
+
+    def restore_cancelled_history(self):
+        count, skipped = self.store.restore_cancelled(self.selected_history_ids(),
+                                                      exclude=(*self.controller.active, self.controller.caption_id))
+        self.refresh_jobs()
+        self.controller.pump()
+        self.show_notice(tr('Restored {0} cancelled entries; {1} skipped (ineligible or already queued). Queue start/pause settings are unchanged.', count, skipped))
+
+    def edit_history_notes(self):
+        job = self._history_job()
+        if job:
+            notes, accepted = QInputDialog.getMultiLineText(self, tr("History notes"), tr("Notes"), job.get("notes", ""))
+            if accepted:
+                self.store.update(job["id"], notes=notes)
+                self.refresh_jobs()
 
     def clear_selected_history(self):
         count = self.store.clear_history(self.selected_history_ids(), exclude=(*self.controller.active, self.controller.caption_id))
         self.refresh_jobs()
-        self.show_notice(f"Cleared {count} selected history records. Saved files are retained.")
+        self.show_notice(tr('Cleared {0} selected history records. Saved files are retained.', count))
 
     def clear_cancelled_history(self):
         count = self.store.clear_history(cancelled_only=True, exclude=(*self.controller.active, self.controller.caption_id))
         self.refresh_jobs()
-        self.show_notice(f"Cleared {count} cancelled history records. Saved files are retained.")
+        self.show_notice(tr('Cleared {0} cancelled history records. Saved files are retained.', count))
 
     def change_history_sort(self, *_):
         value = self.history_sort.currentData()
         if value is not None:
+            self.history_order.sorted()
             self.store.set_preference("history_sort", value)
-            self.refresh_jobs()
+            self.filter_history()
 
     def history_sort_changed(self, column, order):
         value = [column, order == Qt.SortOrder.DescendingOrder]
@@ -1529,134 +2122,206 @@ class MainWindow(QMainWindow):
         self.history_sort.blockSignals(False)
 
     def refresh_jobs(self):
-        self.refresh_models()
         self.update_settings_summary(refresh_indicators=False)
-        jobs = self.store.jobs()
+        full = self._history_jobs is not None or self._library.ready
+        jobs = self.store.jobs(queue_only=not full, share_profiles=True)
+        records = {job["id"]: job for job in jobs if job["status"] not in {"completed", "partial"} and not job["removed"]}
         shared = self.shared_comparison_settings()
-        for index, (stage, queue) in enumerate(self.stage_queues.items()):
-            selected = {queue.item(item.row(), 0).data(Qt.ItemDataRole.UserRole)
-                        for item in queue.selectionModel().selectedRows()}
-            pending = [job for job in jobs if job["stage"] == stage
-                       and job["status"] not in {"completed", "partial"} and not job["removed"]]
-            queue.blockSignals(True)
-            queue.clearSelection()
-            queue.setRowCount(len(pending))
-            for row, job in enumerate(pending):
-                settings_text, settings_detail = self.queue_settings_indicator(job["settings"], shared)
-                values = [str(job["sequence"]), job["title"], job["settings"]["format"].upper(),
-                          ("Pausing" if job["held"] and job["status"] == "cancelling" else
-                           job[self.store.stage_status_field(stage)] or job["status"]).replace("_", " ").capitalize(), "",
-                          f"{job['speed'] / 1024**2:.1f} MB/s" if stage == "download" and job.get("speed") else "—",
-                          duration_text(job.get("eta")) if stage == "download" else "—", settings_text]
-                for col, value in enumerate(values):
-                    if col == 4:
-                        bar = queue.cellWidget(row, col)
-                        if not isinstance(bar, QProgressBar):
-                            bar = QProgressBar()
-                            queue.setCellWidget(row, col, bar)
-                        bar.setValue(int(job["progress"]))
-                        continue
-                    item = QTableWidgetItem(value)
-                    item.setData(Qt.ItemDataRole.UserRole, job["id"])
-                    if col == 3:
-                        item.setForeground(status_color(job[self.store.stage_status_field(stage)] or job["status"]))
-                    item.setToolTip((f"Retry {job['retry_count']} at {job['retry_at']}\n" if job["retry_at"] else "") + (job["error"] or (f"Processed {duration_text(job['processed_duration'])}\n{job['caption_preview']}"
-                                                     if job["caption_preview"] else job["destination"]))
-                                    )
-                    if col == 7:
-                        item.setToolTip(settings_detail)
-                    queue.setItem(row, col, item)
-                if job["id"] in selected:
-                    queue.selectionModel().select(queue.model().index(row, 0),
-                                                  QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows)
-            queue.blockSignals(False)
-            self.queue_tabs.setTabText(index, f"{('Downloading', 'Captioning', 'Translating')[index]} ({len(pending)})")
-        history_selected = set(self.selected_history_ids())
-        current = self._history_job()
-        current_id = current["id"] if current else None
-        self.history.blockSignals(True)
-        self.history.setSortingEnabled(False)
-        self.history.clearContents()
-        history = [
-            job for job in reversed(jobs) if job["status"] in {"completed", "partial", "failed", "cancelled"}
-        ]
-        self.history.setRowCount(len(history))
-        for row, job in enumerate(history):
-            for col, value in enumerate(
-                [
-                    job["sequence"],
-                    job["title"],
-                    job["settings"]["format"].upper(),
-                    job["download_status"].replace("_", " ").capitalize() or "—",
-                    job["caption_status"].replace("_", " ").capitalize() or "—",
-                    job["translation_status"].replace("_", " ").capitalize() or "—",
-                    job["status"].capitalize(),
-                    job["error"] or job["output"],
-                    job["updated"][:19].replace("T", " ") + " UTC",
-                ]
-            ):
-                item = QTableWidgetItem()
-                item.setData(Qt.ItemDataRole.DisplayRole, value)
-                item.setData(Qt.ItemDataRole.UserRole, job["id"])
-                if col in (3, 4, 5, 6):
-                    item.setForeground(status_color(job[{3: "download_status", 4: "caption_status",
-                                                         5: "translation_status", 6: "status"}[col]]))
-                item.setToolTip(f"{job['output']}\n{job['error']}" if col == 7 else str(value))
-                self.history.setItem(row, col, item)
-            if job["id"] == current_id:
-                self.history.setCurrentCell(row, 0, QItemSelectionModel.SelectionFlag.NoUpdate)
-            if job["id"] in history_selected:
-                for col in range(self.history.columnCount()):
-                    self.history.item(row, col).setSelected(True)
-        column, descending = self.store.preference("history_sort", [8, True])
-        if not isinstance(column, int) or not 0 <= column < self.history.columnCount():
-            column = 8
-        self.history.sortItems(column, Qt.SortOrder.DescendingOrder if descending else Qt.SortOrder.AscendingOrder)
-        self.history.setSortingEnabled(True)
-        self.history.blockSignals(False)
-        self.history_sort.blockSignals(True)
-        self.history_sort.setCurrentIndex(self.history_sort.findData([column, descending]))
-        self.history_sort.blockSignals(False)
-        self.history_selected()
-        self.clear_cancelled_button.setEnabled(any(job["status"] == "cancelled" and job["id"] != self.controller.caption_id for job in jobs))
+        if shared != self._shared_settings:
+            changed = set(records)
+        else:
+            changed = {key for key, job in records.items() if job != self._queue_jobs.get(key)}
+        reordered = records.keys() != self._queue_jobs.keys() or list(records) != list(self._queue_jobs)
+        self._queue_jobs, self._shared_settings = records, shared
+        if changed or reordered:
+            self.download_queue_filters.choices(records.values())
+            if self._queue_page.ready:
+                self._queue_page.filters.choices(records.values())
+            self.filter_queues(changed)
+        if self._history_jobs is not None:
+            self.refresh_history(jobs)
+        if self._library.ready:
+            self._library.refresh(jobs=jobs)
+        self.required_model_button.setVisible(any(job["status"] == "waiting_model" for job in records.values()))
+        self._caption_status(records.get(self.controller.caption_id))
         active = len(self.controller.active) + bool(self.controller.caption_id)
-        queued = sum(job["status"] in PENDING and not job["removed"] for job in jobs)
-        complete = sum(job["status"] == "completed" for job in jobs)
-        caption_job = self.store.get(self.controller.caption_id) if self.controller.caption_id else None
-        self.required_model_button.setVisible(
-            any(job["status"] == "waiting_model" and not job["removed"] for job in jobs)
-        )
-        self.caption_progress.setVisible(bool(caption_job))
-        self.caption_progress.setText(
-            f"{caption_job['stage'].capitalize()} · {caption_job['title']} · processed {duration_text(caption_job['processed_duration'])}\n"
-            f"{caption_job['caption_preview']}"
-            if caption_job
-            else ""
-        )
-        self.summary.setText(f"{active} active · {queued} queued · {complete} completed")
-        self.start_button.setEnabled(not self.controller.stage_running(self.current_stage()) and not self.controller.maintenance)
-        self.pause_button.setEnabled(self.controller.stage_running(self.current_stage()))
+        queued = sum(job["status"] in PENDING for job in records.values())
+        complete = sum(job["status"] == "completed" for job in jobs) if full else self.store.completed_count()
+        self.summary.setText(tr('{0} active · {1} queued · {2} completed', active, queued, complete))
+        if self._queue_page.ready:
+            self.refresh_uploads()
+        self.queue_changed()
+        self.refresh_preview_states(jobs if full else None)
+
+    def queue_views(self):
+        yield self.stage_queues, self.queue_tabs, self.download_queue_filters
+        if self._queue_page.ready:
+            yield self._queue_page.queues, self._queue_page.tabs, self._queue_page.filters
+
+    def filter_queues(self, changed=frozenset()):
+        pending = {stage: [] for stage, _ in STAGES}
+        for job in self._queue_jobs.values():
+            pending[job["stage"]].append(job)
+        indicators = {}
+        for views, tabs, filters in self.queue_views():
+            query = filters.query()
+            for index, (stage, title) in enumerate(STAGES):
+                count = views[stage].populate(pending[stage], query, changed, indicators, self._shared_settings)
+                total = len(pending[stage])
+                text = (tr('{0} ({1}/{2})', tr(title), count, total) if count != total
+                        else tr('{0} ({1})', tr(title), count))
+                if tabs.tabText(index) != text:
+                    tabs.setTabText(index, text)
         self.job_selected()
 
+    def update_progress(self, identifier, fields):
+        job = self._queue_jobs.get(identifier)
+        if not job:
+            return
+        job.update(fields)
+        for views, _, filters in self.queue_views():
+            views[job["stage"]].update_progress(job)
+            # An updated-date filter can change membership across midnight.
+            if filters.date_field.currentData() == "updated" and (
+                filters.from_enabled.isChecked() or filters.to_enabled.isChecked()
+            ):
+                self.filter_queues({identifier})
+                break
+        if identifier == self.controller.caption_id:
+            self._caption_status(job)
+
+    def _caption_status(self, job):
+        self.caption_progress.setVisible(bool(job))
+        text = (f"{job['stage'].capitalize()} · {job['title']} · processed {duration_text(job['processed_duration'])}\n"
+                f"{job['caption_preview']}" if job else "")
+        lines = text.split("\n", 1)
+        self.caption_progress.setText(lines[0] + ("\n" + " ".join(lines[1].split()) if len(lines) > 1 else ""))
+        self.caption_progress.setToolTip(text)
+
+    def refresh_history(self, jobs):
+        entries = [job for job in reversed(jobs) if job["status"] in {"completed", "partial", "failed", "cancelled"}]
+        if entries != self._history_jobs:
+            self._history_jobs = entries
+            self._cancelled_ids = {job["id"] for job in entries if job["status"] == "cancelled"}
+            self.history_filters.choices(entries)
+            self.filter_history()
+        self.clear_cancelled_button.setEnabled(any(job["status"] == "cancelled" and
+            job["id"] != self.controller.caption_id for job in entries))
+
+    def filter_history(self, *_):
+        if self._history_jobs is None:
+            self.refresh_history(self.store.jobs(share_profiles=True))
+            return
+        with self.history.refresh_rows():
+            self.history.setSortingEnabled(False)
+            history = self._history_jobs
+            history = self.history_order.ordered(history, lambda job: job["id"])
+            total_history = len(history)
+            history_query = self.history_filters.query()
+            history = [job for job in history if matches_record(job, history_query)]
+            self.history_count.setText(tr('{0} of {1} history entries', len(history), total_history))
+            if not history:
+                self.history.empty_title.setText(tr("No matching history entries" if total_history else "No history yet"))
+                self.history.empty_detail.setText(tr("Try another search or reset the filters." if total_history else
+                                                     "Finished downloads and caption jobs will appear in History."))
+            self.history.setRowCount(len(history))
+            for row, job in enumerate(history):
+                for col, value in enumerate(
+                    [
+                        job["sequence"],
+                        job["title"],
+                        job["settings"]["format"].upper(),
+                        job["download_status"].replace("_", " ").capitalize() or "—",
+                        job["caption_status"].replace("_", " ").capitalize() or "—",
+                        job["translation_status"].replace("_", " ").capitalize() or "—",
+                        job["status"].capitalize(),
+                        job["error"] or job["output"],
+                        job["updated"][:19].replace("T", " ") + " UTC",
+                    ]
+                ):
+                    if col in (3, 4, 5, 6):
+                        value = tr(value)
+                    tooltip = tr(f"{job['output']}\n{job['error']}" if col == 7 else
+                                 f"{value}\n{job['url']}\n{job.get('uploader', '')}\n{job.get('notes', '')}" if col == 1 else str(value))
+                    color = status_color(job[{3: "download_status", 4: "caption_status", 5: "translation_status", 6: "status"}[col]]) if col in (3, 4, 5, 6) else None
+                    self.history.update_cell(row, col, value, job["id"], tooltip, foreground=color)
+            column, descending = self.store.preference("history_sort", [8, True])
+            if not isinstance(column, int) or not 0 <= column < self.history.columnCount():
+                column = 8
+            if not self.history_order.manual:
+                self.history.sortItems(column, Qt.SortOrder.DescendingOrder if descending else Qt.SortOrder.AscendingOrder)
+                self.history.setSortingEnabled(True)
+        self.history_sort.blockSignals(True)
+        self.history_sort.setCurrentIndex(-1 if self.history_order.manual else self.history_sort.findData([column, descending]))
+        self.history_sort.blockSignals(False)
+        self.history_selected()
+
+    def refresh_uploads(self):
+        if not self._queue_page.ready:
+            return
+        uploads = self.store.uploads(with_titles=True)
+        if uploads == self._upload_jobs:
+            return
+        self._upload_jobs = uploads
+        transfer_table = self.queue_page.upload_table
+        transfer_table.setVisible(bool(uploads))
+        self.queue_page.transfers.setVisible(bool(uploads))
+        self.queue_page.transfer_controls.setVisible(bool(uploads))
+        with transfer_table.refresh_rows():
+            transfer_table.setRowCount(len(uploads))
+            for row, upload in enumerate(uploads):
+                values = [upload["title"] or upload["job_id"], tr(upload["state"].capitalize()),
+                          f"{upload['progress']:.0f}%", upload["error"] or " · ".join(file.get("webViewLink", file.get("name", "")) for file in upload["files"])]
+                for column, value in enumerate(values):
+                    transfer_table.update_cell(row, column, value, upload["job_id"], value)
+            self.queue_page.upload_order.ordered(uploads, lambda upload: upload["job_id"])
+            self.queue_page.upload_order.apply()
+        self.queue_page.transfers.setText("Google Drive · " + " · ".join(f"{sum(u['state'] == state for u in uploads)} {tr(state.capitalize())}"
+                                          for state in ("waiting", "uploading", "completed", "failed", "cancelled")) if uploads else "")
+        self._queue_page.transfers.setToolTip("\n".join(
+            f"{u['title'] or u['job_id']}: {u['state']} {u['progress']:.0f}% {u['error']}" for u in uploads
+        ))
+
     def job_selected(self):
-        jobs = [self.store.get(job_id) for job_id in self.selected_job_ids()]
+        jobs = [self._queue_jobs[key] for key in self.selected_job_ids() if key in self._queue_jobs]
         self.cancel_button.setEnabled(
             any(job and job["status"] in ACTIVE | PENDING for job in jobs)
         )
         self.retry_button.setEnabled(
             any(job and job["status"] in {"partial", "failed", "cancelled"} for job in jobs)
         )
+        prioritizable = bool(jobs) and all(job and job["status"] in PENDING and not job["removed"]
+                                         and job["id"] not in self.controller.worker_ids() for job in jobs)
+        self.prioritize_action.setEnabled(prioritizable)
         self.remove_button.setEnabled(bool(jobs))
-        self.required_model_button.setEnabled(any(job and job["status"] == "waiting_model" for job in jobs))
+        can_download_model = (any(job["status"] == "waiting_model" for job in jobs)
+                              and dependencies.local_models_available())
+        for action in (self.cancel_button, self.retry_button, self.remove_button):
+            action.setVisible(action.isEnabled())
+        if self._queue_page.ready:
+            page = self._queue_page
+            page.action_buttons["Prioritize selected"].setEnabled(prioritizable)
+            page.action_buttons["Edit selected pending jobs…"].setEnabled(prioritizable)
+            page.action_buttons["Compare selected with shared settings…"].setEnabled(bool(jobs))
+            page.action_buttons["Job timeline…"].setEnabled(bool(jobs))
+            page.action_buttons["Download required model"].setEnabled(can_download_model)
+            page.cancel.setEnabled(self.cancel_button.isEnabled())
+            page.retry.setEnabled(self.retry_button.isEnabled())
+            page.remove.setEnabled(bool(jobs))
+            pausable = PENDING | {"inspecting", "downloading", "preparing", "transcribing", "translating"}
+            page.pause_selected.setEnabled(any(not job["held"] and job["status"] in pausable for job in jobs))
+            page.resume_selected.setEnabled(any(job["held"] and job["status"] == "paused"
+                                                and job["id"] not in self.controller.worker_ids() for job in jobs))
+        self.required_model_button.setEnabled(can_download_model)
         if len(jobs) == 1 and jobs[0] and jobs[0]["error"]:
-            self.show_notice(jobs[0]["error"])
+            self.show_notice(tr(jobs[0]["error"]))
 
     def cancel_jobs(self):
         self.controller.cancel(self.selected_job_ids())
 
     def remove_jobs(self):
         self.controller.remove(self.selected_job_ids())
-        self.show_notice("Removed selected entries from the queue. History and saved files are retained.")
+        self.show_notice(tr("Removed selected entries from the queue. History and saved files are retained."))
 
     def download_required_model(self):
         for identifier in self.selected_job_ids():
@@ -1667,7 +2332,7 @@ class MainWindow(QMainWindow):
                 )
 
     def import_subtitles(self):
-        files, _ = QFileDialog.getOpenFileNames(self, "Import subtitles", "", "Subtitles (*.srt *.vtt)")
+        files, _ = QFileDialog.getOpenFileNames(self, tr("Import subtitles"), "", "Subtitles (*.srt *.vtt)")
         if not files:
             return
         try:
@@ -1685,14 +2350,14 @@ class MainWindow(QMainWindow):
             self.show_queue("translation" if settings.translate else "caption")
             self.refresh_jobs()
             self.controller.pump()
-            self.show_notice("Subtitle jobs added. Click Start queue to process them.")
+            self.show_notice(tr("Subtitle jobs added. Click Start queue to process them."))
         except (ValueError, OSError) as exc:
-            self.show_notice(str(exc))
+            self.show_notice(tr(str(exc)))
 
     def translate_history(self):
         job = self._history_job()
         if not job:
-            self.show_notice("Select a history item with saved subtitles.")
+            self.show_notice(tr("Select a history item with saved subtitles."))
             return
         try:
             from dataclasses import replace
@@ -1708,26 +2373,26 @@ class MainWindow(QMainWindow):
             self.show_queue("translation")
             self.refresh_jobs()
             self.controller.pump()
-            self.show_notice("Translation queued from saved source subtitles. Click Start queue.")
+            self.show_notice(tr("Translation queued from saved source subtitles. Click Start queue."))
         except (ValueError, OSError) as exc:
-            self.show_notice(str(exc))
+            self.show_notice(tr(str(exc)))
 
     def retry_language(self):
         from PySide6.QtWidgets import QInputDialog
 
         job = self._history_job()
         if not job or not job["settings"].get("target_languages"):
-            self.show_notice("Select a history item with translation targets.")
+            self.show_notice(tr("Select a history item with translation targets."))
             return
         language, ok = QInputDialog.getItem(
-            self, "Retry language", "Language", job["settings"]["target_languages"], 0, False
+            self, tr("Retry language"), tr("Language"), job["settings"]["target_languages"], 0, False
         )
         if ok:
             try:
                 choice, selected = QInputDialog.getItem(
                     self,
-                    "Manual translations",
-                    "Regeneration",
+                    tr("Manual translations"),
+                    tr("Regeneration"),
                     ["Keep manual edits", "Regenerate manual edits too"],
                     0,
                     False,
@@ -1739,14 +2404,14 @@ class MainWindow(QMainWindow):
                 self.show_queue("translation")
                 self.refresh_jobs()
                 self.controller.pump()
-                self.show_notice("Language queued for regeneration.")
+                self.show_notice(tr("Language queued for regeneration."))
             except (ValueError, OSError) as exc:
-                self.show_notice(str(exc))
+                self.show_notice(tr(str(exc)))
 
     def import_local_media(self):
         files, _ = QFileDialog.getOpenFileNames(
             self,
-            "Import audio/video for captions",
+            tr("Import audio/video for captions"),
             "",
             "Media (*.mp4 *.webm *.mkv *.mov *.mp3 *.m4a *.wav *.flac *.ogg);;All files (*)",
         )
@@ -1759,23 +2424,23 @@ class MainWindow(QMainWindow):
                 check_destination(Path(destination).resolve())
                 count = self.store.queue_captions(files, settings, destination)
                 self.show_queue("caption")
-                self.show_notice(f"Added {count} local caption jobs. Click Start queue to process them.")
+                self.show_notice(tr('Added {0} local caption jobs. Click Start queue to process them.', count))
                 self.refresh_jobs()
                 self.controller.pump()
             except (ValueError, OSError) as exc:
-                self.show_notice(str(exc))
+                self.show_notice(tr(str(exc)))
 
     def generate_history_captions(self):
         selected = self.selected_history_ids()
         if not selected:
-            self.show_notice("Select one or more history items with saved media to generate captions.")
+            self.show_notice(tr("Select one or more history items with saved media to generate captions."))
             return
         try:
             from dataclasses import replace
 
             settings = self.settings_panel.settings()
         except ValueError as exc:
-            self.show_notice(str(exc))
+            self.show_notice(tr(str(exc)))
             return
         added, skipped = 0, []
         owned = set(self.controller.active) | {self.controller.caption_id}
@@ -1806,12 +2471,12 @@ class MainWindow(QMainWindow):
             message += " Click Start queue in Captioning to process them."
         if skipped:
             message += f" Skipped {len(skipped)}: " + "; ".join(skipped) + "."
-        self.show_notice(message)
+        self.show_notice(tr(message))
 
     def edit_history_captions(self):
         job = self._history_job()
         if not job or not job["cues_path"] or not Path(job["cues_path"]).is_file():
-            self.show_notice("Select a completed job with local captions to correct text and timing.")
+            self.show_notice(tr("Select a completed job with local captions to correct text and timing."))
             return
         if job["id"] == self.controller.caption_id:
             return
@@ -1821,7 +2486,7 @@ class MainWindow(QMainWindow):
                 self.controller.reexport(job, dialog.cues())
             dialog.deleteLater()
         except (ValueError, OSError) as exc:
-            self.show_notice(str(exc))
+            self.show_notice(tr(str(exc)))
 
     def retry_jobs(self):
         for job_id in self.selected_job_ids():
@@ -1843,7 +2508,7 @@ class MainWindow(QMainWindow):
         if job and job["output"] and Path(job["output"]).is_file():
             QDesktopServices.openUrl(QUrl.fromLocalFile(job["output"]))
         else:
-            self.show_notice("Select a completed job with an existing output file.")
+            self.show_notice(tr("Select a completed job with an existing output file."))
 
     def open_history_folder(self):
         job = self._history_job()
@@ -1863,23 +2528,31 @@ class MainWindow(QMainWindow):
             self.timeline_dialog(job["id"])
 
     def refresh_dependencies(self):
-        self.dependencies.setPlainText(
-            "\n\n".join(f"{key}: {value}" for key, value in dependency_report().items())
-        )
+        if self._dependency_probe is None:
+            self.refresh_tools_button.setEnabled(False)
+            self._dependency_probe = DependencyProbe()
+            self._dependency_probe.finished.connect(self._dependencies_ready)
+            QThreadPool.globalInstance().start(self._dependency_probe.run)
+
+    @Slot(str)
+    def _dependencies_ready(self, report):
+        self._dependency_probe = None
+        self.dependencies.setPlainText(report)
+        self.refresh_tools_button.setEnabled(True)
 
     def check_update(self):
-        self.update_info.setText("Checking the official release…")
+        self.update_info.setText(tr("Checking the official release…"))
         self._background_request({"action": "update_check"}, self._update_event)
 
     def install_update(self):
         if self.controller.active:
-            self.show_notice("Pause the queue and wait for active jobs to finish before updating the engine.")
+            self.show_notice(tr("Pause the queue and wait for active jobs to finish before updating the engine."))
             return
         if self.release:
             self.controller.pause()
             self.controller.maintenance = True
             self.refresh_jobs()
-            self.update_info.setText("Downloading and verifying the engine…")
+            self.update_info.setText(tr("Downloading and verifying the engine…"))
             self._background_request(
                 {"action": "update_install", "release": self.release}, self._update_event
             )
@@ -1888,38 +2561,53 @@ class MainWindow(QMainWindow):
         if event["type"] == "update_available":
             self.release = event["release"]
             self.update_info.setText(
-                f"Installed: {self.release['current']} · Latest: {self.release['version']}. "
-                "Click Install verified update to install this release."
+                tr('Installed: {0} · Latest: {1}. Click Install verified update to install this release.', self.release['current'], self.release['version'])
             )
         elif event["type"] == "update_installed":
-            self.update_info.setText("Verified engine installed. New jobs will use it.")
+            self.update_info.setText(tr("Verified engine installed. New jobs will use it."))
             self.release = None
             self.refresh_dependencies()
         elif event["type"] == "error":
             self.update_info.setText(event["message"])
 
     def closeEvent(self, event):
+        for presentation in self.table_layouts():
+            if presentation.save_timer.isActive():
+                presentation.save()
         if (hasattr(self, "desktop") and not self.desktop.exiting and not self.closing
                 and self.desktop.available and self.store.preference("close_to_tray", False)):
             event.ignore()
             self.hide()
             return
-        if self.controller.busy or self.background:
+        playlist = self.playlist_update_dialog
+        if playlist:
+            playlist.reject()
+        if self.controller.busy or self.background or playlist and playlist.worker:
             event.ignore()
             self.closing = True
             self.setEnabled(False)
-            self.show_notice("Stopping workers and preserving partial downloads…")
+            self.show_notice(tr("Stopping workers and preserving partial downloads…"))
             self.controller.shutdown()
             if self.background:
                 self.background.cancel()
             QTimer.singleShot(100, self._close_when_idle)
         else:
+            self.preview_timer.stop()
+            if self._dependency_probe is not None:
+                self._dependency_probe.cancelled = True
+                self._dependency_probe = None
+            if self.network is not None:
+                self.network.cancel()
+            self.controller.timer.stop()
+            self.controller.blockSignals(True)
             self.controller.pause()
+            self.controller.blockSignals(False)
             if hasattr(self, "desktop"):
                 self.desktop.arm("none")
                 self.desktop.tray.hide()
             event.accept()
 
     def _close_when_idle(self):
-        if self.closing and not self.controller.busy and not self.background:
+        if (self.closing and not self.controller.busy and not self.background
+                and not (self.playlist_update_dialog and self.playlist_update_dialog.worker)):
             self.close()

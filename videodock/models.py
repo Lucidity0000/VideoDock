@@ -34,17 +34,16 @@ def validate_url(value: str) -> str:
 
 
 def parse_urls(text: str) -> list[str]:
-    urls: list[str] = []
+    urls: dict[str, None] = {}
     for line in text.lstrip("\ufeff").splitlines():
         if line.strip().startswith("#"):
             continue
         for word in line.split():
             url = validate_url(word)
-            if url not in urls:
-                urls.append(url)
+            urls[url] = None
     if not urls:
         raise ValueError("Paste at least one link, or import a text file with one link per line.")
-    return urls
+    return list(urls)
 
 
 def canonical_url(url: str) -> str:
@@ -123,6 +122,17 @@ class DownloadSettings:
     burn_size: int = 24
     burn_color: str = "#FFFFFF"
     burn_position: str = "bottom"
+    burn_outline: int = 2
+    burn_outline_color: str = "#000000"
+    burn_shadow: int = 1
+    burn_shadow_color: str = "#000000"
+    burn_box: bool = False
+    burn_box_color: str = "#000000"
+    burn_box_opacity: int = 50
+    gpu_offload: str = "auto"  # auto or gpu_only; original weights / Index GGUF
+    gpu_layers: int = -1  # -1 automatic; Index GGUF only
+    vram_budget_mb: int = 0  # model placement, not a process allocation cap
+    ram_budget_mb: int = 0  # original-weight CPU placement; 0 automatic
     subtitle_import: str = ""
     allow_conversion: bool = True
     filename_template: str = DEFAULT_TEMPLATE
@@ -176,6 +186,15 @@ class DownloadSettings:
                 raise ValueError("Forced alignment needs media audio. Choose local captions or a YouTube caption source.")
         if self.caption_device not in {"cpu", "cuda"}:
             raise ValueError("Choose CPU or NVIDIA GPU.")
+        if self.gpu_offload not in {"auto", "gpu_only"} or not -1 <= self.gpu_layers <= 999:
+            raise ValueError("Choose automatic offloading or GPU only, and -1–999 GPU layers.")
+        if any(not isinstance(value, int) or value < 0 or value > 1048576
+               for value in (self.vram_budget_mb, self.ram_budget_mb)):
+            raise ValueError("Memory placement budgets must be 0–1048576 MiB; 0 means automatic.")
+        if self.vram_budget_mb and (self.gpu_offload == "gpu_only" or self.gpu_layers >= 0):
+            raise ValueError("A VRAM placement budget requires automatic offloading and automatic GPU layers.")
+        if self.gpu_offload == "gpu_only" and self.gpu_layers >= 0:
+            raise ValueError("GPU only requires automatic GPU layers. Choose automatic offloading for an explicit layer count.")
         if not re.fullmatch(r"auto|[a-z]{2,3}", self.spoken_language):
             raise ValueError("Spoken language must be auto or a language code such as en, zh, or ja.")
         if self.caption_model == "distil-v3.5" and self.spoken_language not in {"auto", "en"}:
@@ -219,6 +238,13 @@ class DownloadSettings:
             raise ValueError("Choose a burn position and font size of 10–96.")
         if not re.fullmatch(r"#[0-9A-Fa-f]{6}", self.burn_color):
             raise ValueError("Subtitle color must be a hex color such as #FFFFFF.")
+        if not 0 <= self.burn_outline <= 12 or not 0 <= self.burn_shadow <= 12:
+            raise ValueError("Subtitle outline and shadow must be 0–12; 0 disables the effect.")
+        if not 0 <= self.burn_box_opacity <= 100:
+            raise ValueError("Subtitle box opacity must be 0–100 percent.")
+        if any(not re.fullmatch(r"#[0-9A-Fa-f]{6}", color) for color in
+               (self.burn_outline_color, self.burn_shadow_color, self.burn_box_color)):
+            raise ValueError("Outline, shadow and box colors must be hex colors such as #000000.")
         if not self.burn_font.strip() or any(c in self.burn_font for c in ",\r\n\\"):
             raise ValueError("Choose a valid subtitle font.")
 
@@ -272,8 +298,15 @@ def parse_intervals(text: str) -> list[tuple[int, int]]:
     return ranges
 
 
-def duplicate_key(url: str, settings: DownloadSettings, destination: str) -> str:
-    payload = [canonical_url(url), settings.to_dict(), str(Path(destination).resolve()).casefold()]
+def duplicate_key(url: str, settings: DownloadSettings, destination: str, drive: dict | None = None) -> str:
+    return download_fingerprint(url, settings.to_dict(), str(Path(destination).resolve()).casefold(), drive)
+
+
+def download_fingerprint(url: str, settings: dict, folder_key: str, drive: dict | None = None) -> str:
+    """Keep the persisted fingerprint stable when a batch shares normalized settings and a folder."""
+    payload = [canonical_url(url), settings, folder_key]
+    if drive:
+        payload.append(["google-drive", drive.get("account_id", ""), drive.get("folder_id", "")])
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
@@ -289,6 +322,7 @@ def summarize_info(info: dict, playlist: str = "", index: int = 0) -> dict:
         "title": info.get("title") or "Unavailable video",
         "duration": info.get("duration"),
         "uploader": info.get("uploader", ""),
+        "upload_date": info.get("upload_date", ""),
         "thumbnail": info.get("thumbnail")
         or next((item.get("url") for item in reversed(info.get("thumbnails") or []) if item.get("url")), ""),
         "heights": sorted(

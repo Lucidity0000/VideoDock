@@ -154,6 +154,12 @@ def process_media(
         raise RuntimeError("ffmpeg is missing. Add ffmpeg and ffprobe to vendor/ or install on PATH.")
     info = probe(source)
     if caption and settings.caption_mode == "burn":
+        if caption.suffix.lower() in {".srt", ".vtt"}:
+            from .subtitles import ass_text, parse_subtitles
+
+            styled = work / "captions.ass"
+            styled.write_text(ass_text(parse_subtitles(caption), settings), encoding="utf-8")
+            caption = styled
         fixed = work / f"captions{caption.suffix}"
         if caption != fixed:
             shutil.copyfile(caption, fixed)

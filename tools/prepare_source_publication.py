@@ -15,13 +15,18 @@ DIRECTORIES = ("videodock", "tests", "tools", "packaging", ".github")
 ROOT_FILES = (
     ".gitignore", "LICENSE", "README.md", "THIRD_PARTY_NOTICES.md", "CREDITS.md",
     "CITATION.cff", "CHANGELOG.md", "DISTRIBUTION.md", "RELEASE_VALIDATION.md",
-    "pyproject.toml", "requirements.txt", "requirements-dev.txt", "requirements-inference.txt",
-    "requirements-inference.lock.txt", "run_videodock.py", "run_worker.py", "run_inference_worker.py",
-    "setup.ps1", "start.ps1",
+    "pyproject.toml", "requirements.txt", "requirements-core.txt", "requirements-dev.txt", "requirements-inference.txt",
+    "requirements-inference.lock.txt", "run_videodock.py", "run_videodock_cli.py", "run_worker.py",
+    "run_inference_worker.py",
+    "setup.ps1", "start.ps1", "docs/guide.md", "docs/captions.md", "docs/development.md", "docs/downloads.png",
+    "packaging/dependencies.lock.json", "packaging/inference-runtime.lock.json",
+    "videodock/model_catalog.json", "videodock/locales/zh-Hant.json",
 )
-EXTENSIONS = {".py", ".json", ".spec", ".iss", ".ps1", ".svg", ".yml", ".yaml"}
+# JSON is explicit above. A settings backup or OAuth client can have any filename.
+EXTENSIONS = {".py", ".spec", ".iss", ".ps1", ".svg", ".yml", ".yaml"}
 SECRETS = re.compile(
-    r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|"
+    r"-----BEGIN (?:RSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY-----|"
+    r"\b(?:GOCSPX-[\w-]{20,}|ya29\.[\w.-]{20,})|"
     r"\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-proj-[A-Za-z0-9_-]{30,})\b"
 )
 
@@ -34,25 +39,37 @@ def source_files():
     return sorted(set(files))
 
 
+def publication_bytes(path: Path) -> bytes:
+    relative = path.relative_to(ROOT)
+    if path.resolve(strict=True) != path:
+        raise SystemExit(f"Linked path is not allowed in source snapshots: {relative}")
+    if relative.as_posix() == "docs/downloads.png":
+        data = path.read_bytes()
+        if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise SystemExit(f"Expected a PNG screenshot: {relative}")
+        return data
+    text = path.read_text(encoding="utf-8")
+    if SECRETS.search(text):
+        raise SystemExit(f"Potential credential found in {relative}; publication stopped.")
+    return text.encode("utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     output = args.output.resolve()
-    if not output.is_relative_to(ROOT / ".test-artifacts"):
+    if ROOT / ".test-artifacts" not in output.parents:
         raise SystemExit("Publication staging must remain inside the workspace .test-artifacts folder.")
+    if output.exists() and any(output.iterdir()):
+        raise SystemExit("Choose an empty publication folder to avoid including stale files.")
+    files = [(path.relative_to(ROOT), publication_bytes(path)) for path in source_files()]
     output.mkdir(parents=True, exist_ok=True)
     records = []
-    for path in source_files():
-        text = path.read_text(encoding="utf-8")
-        if SECRETS.search(text):
-            raise SystemExit(f"Potential credential found in {path.relative_to(ROOT)}; publication stopped.")
-        relative = path.relative_to(ROOT)
+    for relative, data in files:
         destination = output / "source" / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
-        with destination.open("w", encoding="utf-8", newline="\n") as stream:
-            stream.write(text)
-        data = text.encode("utf-8")
+        destination.write_bytes(data)
         records.append({"file": relative.as_posix(), "bytes": len(data),
                         "sha256": hashlib.sha256(data).hexdigest(),
                         "git_blob_sha": hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()})
@@ -62,7 +79,7 @@ def main():
             archive.write(output / "source" / record["file"], "VideoDock/" + record["file"])
     (output / "manifest.json").write_text(json.dumps(records, indent=2), encoding="utf-8")
     print(f"Staged {len(records)} source files ({sum(row['bytes'] for row in records):,} bytes); "
-          "no binaries, environments, model weights, databases, media or cached outputs.")
+          "no executables, environments, model weights, databases, user media or cached outputs.")
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ import shutil
 from dataclasses import replace
 from pathlib import Path
 
+from . import dependencies
 from .caption_models import check_cancel, is_ready, model_lock, model_spec
 from .captions import WaitingForModel, atomic_text, reserve_sidecar, subtitle_text, validate_cues
 from .languages import chinese_text, model_language, source_tag
@@ -53,6 +54,13 @@ def export_sidecar(source, destination, settings, track, cues, emit):
     emit({"type": "caption_track", "track": track})
 
 
+def require_runtime(model_id):
+    # Check at the point of use. Creator captions, cached tracks and script
+    # conversion can finish without loading a local model.
+    if not dependencies.local_models_available():
+        raise WaitingForModel(dependencies.LOCAL_MODELS_NOTICE, model_id)
+
+
 def generate(engine, job, root, cancel, emit):
     settings = DownloadSettings.from_dict(job["settings"])
     settings.validate()
@@ -92,12 +100,14 @@ def generate(engine, job, root, cancel, emit):
                     provenance = "YouTube " + settings.caption_source
                 else:
                     # Speech and translation models are never retained simultaneously.
+                    require_runtime(settings.caption_model)
                     if engine.translation:
                         engine.translation.release()
                     engine.checkpoint_path = folder / "transcription.json"
                     cues, language = engine.transcribe(source, work, root, settings, cancel, emit, duration)
                     provenance = "Local transcription " + model_spec(settings.caption_model)["revision"]
             if settings.alignment_model and cues:
+                require_runtime(settings.alignment_model)
                 from .additional_captions import align
                 from .captions import prepare_audio
                 align_language = settings.translation_source_language if settings.translation_source_language != "auto" else language
@@ -192,11 +202,12 @@ def generate(engine, job, root, cancel, emit):
                         model_language(cue.get("language") or language) != model_language(target)
                         for cue in cues
                     )
-                    if needs_model and not is_ready(root, spec):
+                    available = dependencies.local_models_available() if needs_model else True
+                    if needs_model and (not available or not is_ready(root, spec)):
                         checkpoint(folder, tracks, language, provenance)
-                        raise WaitingForModel(
-                            "Waiting for translation model. Click Download required model.", spec["id"]
-                        )
+                        reason = ("Waiting for translation model. Click Download required model."
+                                  if available else dependencies.LOCAL_MODELS_NOTICE)
+                        raise WaitingForModel(reason, spec["id"])
                     emit({"type": "status", "status": "translating"})
                     with model_lock(root, spec):
                         translated = engine.translation.translate(

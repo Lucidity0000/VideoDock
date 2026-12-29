@@ -1,4 +1,4 @@
-#define AppVersion "0.6.1"
+#define AppVersion "0.7.0"
 [Setup]
 AppId={{C46AFA27-8D14-4E76-8F34-D2B6C116A93E}
 AppName=VideoDock
@@ -20,6 +20,12 @@ CloseApplications=yes
 [Files]
 Source: "..\dist\VideoDock-{#AppVersion}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\docs\guide.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\docs\captions.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\docs\development.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\docs\downloads.png"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\videodock\model_catalog.json"; DestDir: "{app}\videodock"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\CREDITS.md"; DestDir: "{app}"; Flags: ignoreversion

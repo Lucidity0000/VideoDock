@@ -25,6 +25,21 @@ try {
     if (-not (Test-Path -LiteralPath 'vendor\inference\VideoDockInferenceWorker.exe')) {
         throw 'The verified frozen inference runtime is required; use build.ps1 for a complete runtime build.'
     }
+    if ([version]$releaseVersion -ge [version]'0.7.0') {
+        $runtimeCapabilities = @('{"action":"capabilities"}' | & 'vendor\inference\VideoDockInferenceWorker.exe')
+        $memoryControls = $false
+        foreach ($line in $runtimeCapabilities) {
+            try {
+                $runtimeEvent = $line | ConvertFrom-Json
+                if ($runtimeEvent.type -eq 'result' -and $runtimeEvent.value.memory_controls -eq $true) {
+                    $memoryControls = $true
+                }
+            } catch { }
+        }
+        if (-not $memoryControls) {
+            throw 'The retained inference helper predates memory controls. Use packaging/build.ps1 to rebuild the helper, worker and GUI in a new release folder.'
+        }
+    }
     # Only changed Python worker/GUI code is rebuilt. Native inference assets are retained.
     $catalogData = (Join-Path $projectRoot 'videodock\model_catalog.json') + ';videodock'
     & $Python -m PyInstaller --noconfirm --clean --onefile --console --name VideoDockWorker --distpath build/worker --workpath build/worker-temp --specpath build --exclude-module PySide6 --exclude-module yt_dlp --exclude-module torch --exclude-module transformers --exclude-module transcribe_cpp --collect-all faster_whisper --collect-all ctranslate2 --collect-all onnxruntime --collect-all tokenizers --collect-all av --collect-all sentencepiece --collect-all opencc --add-data $catalogData run_worker.py

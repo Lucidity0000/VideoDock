@@ -20,6 +20,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 from .dependencies import data_directory, resource_directory, subprocess_flags
 from .languages import NAMES
+from .memory_policy import cuda_free_mb, llama_placement, tensor_memory
 from .windows_job import WindowsJob
 
 
@@ -104,7 +105,7 @@ def read_audio(path, start=0, end=None):
 
 
 class TensorRuntime:
-    def __init__(self, spec, path, device, cancel):
+    def __init__(self, spec, path, device, cancel, options=None):
         import torch
         from transformers import (
             AutoModelForCausalLM,
@@ -115,6 +116,7 @@ class TensorRuntime:
 
         self.torch, self.spec, self.device, self.cancel = torch, spec, device, cancel
         self.offload_folder = None
+        options = options or {}
         if device == "cuda" and not torch.cuda.is_available():
             raise ValueError("The CUDA runtime cannot access an NVIDIA GPU. Update the driver or choose CPU.")
         dtype = torch.bfloat16 if device == "cuda" else torch.float32
@@ -125,21 +127,7 @@ class TensorRuntime:
 
             self.tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True)
             cls = Qwen3_5ForConditionalGeneration
-            if device == "cuda":
-                free, _ = torch.cuda.mem_get_info()
-                import psutil
-
-                kwargs.update(
-                    device_map="auto",
-                    max_memory={
-                        0: max(512 * 1024**2, free - 1536 * 1024**2),
-                        "cpu": max(1024**3, psutil.virtual_memory().available - 3 * 1024**3),
-                    },
-                )
-                self.offload_folder = data_directory() / "runtime-cache/offload" / str(os.getpid())
-                kwargs["offload_folder"] = str(self.offload_folder)
-            else:
-                kwargs["device_map"] = "cpu"
+            kwargs["device_map"] = device
         else:
             custom = spec["architecture"] == "arkasr"
             self.processor = AutoProcessor.from_pretrained(
@@ -160,6 +148,16 @@ class TensorRuntime:
 
                 cls = AutoModelForMultimodalLM
             kwargs["device_map"] = device
+        placement = device == "cuda" and options.get("gpu_offload", "auto") == "auto" and (
+            self.task == "translation" or options.get("vram_budget_mb") or options.get("ram_budget_mb"))
+        if placement or device == "cpu" and options.get("ram_budget_mb"):
+            import psutil
+
+            free = torch.cuda.mem_get_info()[0] if device == "cuda" else 0
+            budgets = tensor_memory(free, psutil.virtual_memory().available, options)
+            kwargs.update(device_map="auto", max_memory=budgets if device == "cuda" else {"cpu": budgets["cpu"]})
+            self.offload_folder = data_directory() / "runtime-cache/offload" / str(os.getpid())
+            kwargs["offload_folder"] = str(self.offload_folder)
         self.model = cls.from_pretrained(str(path), **kwargs).eval()
         gpu = sum(p.numel() * p.element_size() for p in self.model.parameters() if p.device.type == "cuda")
         cpu = sum(p.numel() * p.element_size() for p in self.model.parameters() if p.device.type == "cpu")
@@ -172,9 +170,12 @@ class TensorRuntime:
             "backend": "Transformers",
             "gpu_tensor_bytes": gpu,
             "cpu_tensor_bytes": cpu,
-            "cpu_offload": bool(gpu and cpu),
+            "cpu_offload": bool(gpu and (cpu or "cpu" in getattr(self.model, "hf_device_map", {}).values())),
             "disk_offload": "disk" in getattr(self.model, "hf_device_map", {}).values(),
             "gpu_name": torch.cuda.get_device_name(0) if device == "cuda" else "",
+            "memory_controls": True,
+            "placement": options,
+            "placement_notes": "GPU layers applies only to Index GGUF." if options.get("gpu_layers", -1) >= 0 else "",
         }
 
     def generate(self, inputs, **generation):
@@ -284,7 +285,7 @@ class TensorRuntime:
 
 
 class GGSpeechRuntime:
-    def __init__(self, spec, path, device, cancel):
+    def __init__(self, spec, path, device, cancel, options=None):
         self.dll_dirs = []
         self.cuda_dlls = []
         if os.name == "nt":
@@ -307,7 +308,9 @@ class GGSpeechRuntime:
             raise ValueError("The GGUF speech runtime cannot access the selected device.")
         self.model = tc.Model(str(next(path.glob("*.gguf"))), device=devices[0])
         self.session = self.model.session()
-        self.info = {"device": device, "backend": "transcribe.cpp", "gpu_name": str(devices[0].description)}
+        self.info = {"device": device, "backend": "transcribe.cpp", "gpu_name": str(devices[0].description),
+                     "memory_controls": True, "placement_notes": "Qwen GGUF uses the selected device; placement budgets and layers are unsupported by this runtime." if options and any(
+                         options.get(key) for key in ("vram_budget_mb", "ram_budget_mb")) or options and options.get("gpu_layers", -1) >= 0 else ""}
 
     def run(self, request):
         audio = read_audio(request["audio"], request.get("start", 0), request.get("end"))
@@ -323,8 +326,13 @@ class GGSpeechRuntime:
 
 
 class GGTranslationRuntime:
-    def __init__(self, spec, path, device, cancel):
+    def __init__(self, spec, path, device, cancel, options=None):
         self.cancel, self.token = cancel, secrets.token_urlsafe(24)
+        options = options or {}
+        free_mb = None
+        if options.get("vram_budget_mb") and device == "cuda":
+            free_mb = cuda_free_mb()
+        device, placement = llama_placement(device, options, free_mb)
         binary = resource_directory() / "vendor/llama/llama-server.exe"
         if not binary.is_file():
             raise ValueError("Bundled llama.cpp runtime is missing. Reinstall VideoDock.")
@@ -334,6 +342,7 @@ class GGTranslationRuntime:
         self.url = f"http://127.0.0.1:{port}"
         self.opener = build_opener(ProxyHandler({}))
         self.log = []
+        self.memory_log = []
         self.process = subprocess.Popen(
             [
                 str(binary),
@@ -345,10 +354,7 @@ class GGTranslationRuntime:
                 str(port),
                 "--api-key",
                 self.token,
-                "--device",
-                "CUDA0" if device == "cuda" else "none",
-                "-ngl",
-                "99" if device == "cuda" else "0",
+                *placement,
                 "-c",
                 "4096",
                 "--parallel",
@@ -367,7 +373,11 @@ class GGTranslationRuntime:
 
         def read_log():
             for line in self.process.stderr:
-                self.log.append(line.decode("utf-8", "replace"))
+                decoded = line.decode("utf-8", "replace")
+                self.log.append(decoded)
+                if any(word in decoded for word in ("fit_", "buffer size", "using device", "free memory")):
+                    self.memory_log.append(decoded.strip())
+                    self.memory_log[:] = self.memory_log[-40:]
                 self.log[:] = self.log[-250:]
 
         threading.Thread(target=read_log, daemon=True).start()
@@ -384,15 +394,30 @@ class GGTranslationRuntime:
                 time.sleep(0.1)
         else:
             raise ValueError("llama.cpp model loading timed out.")
-        offload = re.search(r"offloaded (\d+)/(\d+) layers", "".join(self.log))
-        if device == "cuda" and (not offload or int(offload[1]) < 1):
+        # --fit performs dry runs before the real load; report the final layout.
+        logs = "".join(self.log)
+        layouts = re.findall(r"offloaded (\d+)/(\d+) layers", logs)
+        offload = layouts[-1] if layouts else None
+        buffers = re.findall(r"CUDA0[^\n]*model buffer size\s*=\s*([\d.]+) MiB", logs)
+        if device == "cuda" and (not offload or int(offload[0]) < 1):
+            self.close()
             raise ValueError(
-                "llama.cpp loaded no GPU layers. Free GPU memory or choose CPU. " + "".join(self.log)[-6000:]
+                "llama.cpp loaded no GPU layers. Increase the VRAM placement budget, choose explicit GPU layers, or choose CPU. "
+                + "\n".join(self.memory_log)[-4000:]
             )
+        if device == "cuda" and options.get("vram_budget_mb") and (not buffers or float(buffers[-1]) > options["vram_budget_mb"]):
+            self.close()
+            raise ValueError("llama.cpp could not satisfy the VRAM weight placement budget. Choose fewer GPU layers, a larger budget, or CPU.")
         self.info = {
             "device": device,
             "backend": "llama.cpp",
-            "gpu_layers": int(offload[1]) if offload else 0,
+            "gpu_layers": int(offload[0]) if offload else 0,
+            "total_layers": int(offload[1]) if offload else 0,
+            "gpu_model_mb": float(buffers[-1]) if buffers else None,
+            "memory_diagnostics": self.memory_log,
+            "memory_controls": True,
+            "placement": options,
+            "placement_notes": "RAM weight budgets apply only to original-weight models." if options.get("ram_budget_mb") else "",
         }
 
     def http(self, path, data=None):
@@ -467,14 +492,20 @@ def main():
         while (request := requests.get()) is not None:
             try:
                 with contextlib.redirect_stdout(sys.stderr):
-                    if request["action"] == "load":
+                    if request["action"] == "capabilities":
+                        value = {"memory_controls": True, "protocol": 2}
+                    elif request["action"] == "load":
                         spec, path, device = request["spec"], Path(request["path"]), request["device"]
                         cls = (
                             (GGSpeechRuntime if spec["task"] == "speech" else GGTranslationRuntime)
                             if spec.get("format") == "GGUF"
                             else TensorRuntime
                         )
-                        runtime = cls(spec, path, device, cancel)
+                        from .models import DownloadSettings
+
+                        options = request.get("options", {})
+                        DownloadSettings.from_dict(options).validate()
+                        runtime = cls(spec, path, device, cancel, options)
                         emit({"type": "runtime", **runtime.info})
                         value = None
                     else:

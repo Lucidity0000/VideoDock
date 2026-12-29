@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="176" height="74" viewBox="0 0 176 74">
+  <defs>
+    <linearGradient id="card" x1="0" y1="0" x2="1" y2=".9">
+      <stop stop-color="#514a87"/><stop offset="1" stop-color="#343255"/>
+    </linearGradient>
+    <linearGradient id="edge" x1=".25" y1="0" x2=".85" y2="1">
+      <stop stop-color="#b1a7ff"/><stop offset="1" stop-color="#655da3"/>
+    </linearGradient>
+  </defs>
+  <g stroke-linecap="round" stroke-width="1.6" fill="none">
+    <path d="M16 35h6m-3-3v6m114-25h7m-3.5-3.5v7" stroke="#9286d1"/>
+    <path d="M31 54h6m-3-3v6m119-23h5m-2.5-2.5v5" stroke="#60598e"/>
+    <path d="M35 18h.3M18 48h.3m124 5h.3" stroke="#7771a9" stroke-width="2.6"/>
+  </g>
+  <g transform="rotate(-12 83 32)">
+    <rect x="45" y="10" width="65" height="44" rx="8" fill="#252641" stroke="#5d588b" stroke-width="1.4"/>
+  </g>
+  <g transform="rotate(10 100 32)">
+    <rect x="64" y="9" width="65" height="44" rx="8" fill="#302e52" stroke="#7369aa" stroke-width="1.4"/>
+  </g>
+  <rect x="53" y="17" width="69" height="46" rx="8" fill="url(#card)" stroke="url(#edge)" stroke-width="1.6"/>
+  <path d="M82 32q0-2 2-1l12 7q2 1 0 2l-12 7q-2 1-2-1Z" fill="#c9c2ff"/>
+  <circle cx="119" cy="56" r="13" fill="#a69dff" stroke="#1c1d28" stroke-width="3"/>
+  <path d="M119 51v10m-5-5h10" stroke="#242042" stroke-width="2.2" stroke-linecap="round"/>
+</svg>

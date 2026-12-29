@@ -12,7 +12,7 @@ from videodock.ui import MainWindow, OverrideDialog
 def test_independent_settings_and_single_model_library(app, store):
     window = MainWindow(store)
     assert [window.tabs.tabText(i) for i in range(window.tabs.count())] == [
-        "Downloads", "Download settings", "Models", "History", "Settings and dependencies",
+        "Downloads", "Queue", "Download settings", "Models", "Library", "History", "Settings and dependencies",
     ]
     assert window.settings_panel not in window.tabs.widget(0).findChildren(type(window.settings_panel))
     assert [window.settings_panel.pages.tabText(i) for i in range(4)] == [

@@ -431,7 +431,7 @@ def test_queue_settings_indicator_moves_from_preview_and_tracks_shared_values(ap
     store.bulk_settings([ids[0]], {"height": 480})
     window.refresh_jobs()
     assert [window.preview.horizontalHeaderItem(i).text() for i in range(window.preview.columnCount())] == [
-        "✓", "#", "Title", "Duration", "Playlist"]
+        "✓", "#", "Title", "Duration", "Playlist", "Existing download"]
     for queue in window.stage_queues.values():
         assert queue.horizontalHeaderItem(7).text() == "Settings"
         assert queue.cellWidget(0, 4) is not None

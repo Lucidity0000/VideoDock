@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
+from functools import lru_cache
 from importlib.metadata import PackageNotFoundError, version
+from importlib.util import find_spec
 from pathlib import Path
 
 
@@ -37,19 +40,24 @@ def subprocess_flags() -> dict:
     return {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
 
 
+@lru_cache(maxsize=4)
+def _runtime_version(path, _modified_ns, _size):
+    """Probe a given JS executable once per process, invalidating on replacement."""
+    result = subprocess.run(
+        [path, "--version"], capture_output=True, text=True, timeout=5, **subprocess_flags()
+    )
+    match = re.search(r"(\d+)\.(\d+)", result.stdout)
+    return tuple(map(int, match.groups())) if match and result.returncode == 0 else ()
+
+
 def runtime() -> tuple[str, str] | None:
     for name, minimum in [("deno", (2, 3)), ("node", (22, 0))]:
         path = find_binary(name)
         if not path:
             continue
         try:
-            import re
-
-            result = subprocess.run(
-                [path, "--version"], capture_output=True, text=True, timeout=5, **subprocess_flags()
-            )
-            match = re.search(r"(\d+)\.(\d+)", result.stdout)
-            if match and tuple(map(int, match.groups())) >= minimum:
+            info = Path(path).stat()
+            if _runtime_version(path, info.st_mtime_ns, info.st_size) >= minimum:
                 return name, path
         except (OSError, subprocess.TimeoutExpired):
             pass
@@ -72,10 +80,23 @@ def worker_command() -> list[str]:
     return [sys.executable, "-m", "videodock.worker"]
 
 
+LOCAL_MODELS_NOTICE = "Run setup.ps1 or use the full build to enable local speech recognition and translation."
+
+
+@lru_cache(maxsize=1)
+def local_models_available() -> bool:
+    """Check the installation profile without importing any native inference libraries."""
+    if getattr(sys, "frozen", False):
+        return not (resource_directory() / "LIGHTWEIGHT.txt").is_file()
+    return all(find_spec(name) is not None for name in ("faster_whisper", "ctranslate2", "sentencepiece"))
+
+
 def dependency_report() -> dict[str, str]:
     result = {}
     # A packaged GUI keeps ML libraries in its console worker to avoid Qt DLL conflicts.
-    if getattr(sys, "frozen", False):
+    if not local_models_available():
+        result["Local captions"] = "Optional. Run setup.ps1 or use the full build for local speech and translation."
+    elif getattr(sys, "frozen", False):
         result["Local captions"] = (
             "Bundled faster-whisper / CTranslate2 / Silero VAD (CPU INT8; optional NVIDIA CUDA 12 + cuDNN 9)"
         )

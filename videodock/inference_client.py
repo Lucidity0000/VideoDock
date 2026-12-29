@@ -12,15 +12,20 @@ import time
 
 from .caption_models import check_cancel
 from .dependencies import data_directory, resource_directory, subprocess_flags
+from .memory_policy import custom_placement, placement_options
 from .processes import Cancelled
 
 
-def inference_command():
+def inference_command(*, source=False):
     root = resource_directory()
+    python = root / ".venv-inference/Scripts/python.exe"
+    if (source or os.environ.get("VIDEODOCK_INFERENCE_SOURCE") == "1") and not getattr(sys, "frozen", False):
+        if python.is_file():
+            return [str(python), "-m", "videodock.inference_worker"]
+        raise ValueError("Updated memory controls need .venv-inference. Run setup.ps1 or use a newly built release.")
     packaged = root / "vendor/inference/VideoDockInferenceWorker.exe"
     if packaged.is_file():
         return [str(packaged)]
-    python = root / ".venv-inference/Scripts/python.exe"
     if python.is_file() and not getattr(sys, "frozen", False):
         return [str(python), "-m", "videodock.inference_worker"]
     raise ValueError("The additional model runtime is missing. Install the current VideoDock release.")
@@ -64,7 +69,7 @@ class InferenceClient:
             HF_MODULES_CACHE=str(data_directory() / "runtime-cache/modules"),
         )
         self.process = subprocess.Popen(
-            inference_command(),
+            inference_command(source=custom_placement(self.settings)),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -87,7 +92,8 @@ class InferenceClient:
 
         threading.Thread(target=read, daemon=True).start()
         threading.Thread(target=errors, daemon=True).start()
-        self.call({"action": "load", "spec": self.spec, "path": str(self.path), "device": self.device})
+        self.call({"action": "load", "spec": self.spec, "path": str(self.path), "device": self.device,
+                   "options": placement_options(self.settings)})
 
     def call(self, request):
         try:
@@ -118,6 +124,8 @@ class InferenceClient:
             if event["type"] == "result":
                 return event.get("value")
             if event["type"] == "runtime":
+                if custom_placement(self.settings) and not event.get("memory_controls"):
+                    raise ValueError("This inference helper predates memory controls. Rebuild the helper and worker in a new release folder.")
                 self.runtime = event
                 self.device = event["device"]
                 self.emit({**event, "type": "model_runtime", "model_id": self.spec["id"]})

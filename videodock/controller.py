@@ -6,11 +6,12 @@ import signal
 import subprocess
 from datetime import UTC, datetime, timedelta
 
-from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Signal
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Signal, Slot
 
+from . import dependencies
 from .caption_models import is_ready, model_spec, remove_model, storage_folder
 from .dependencies import resource_directory, subprocess_flags, worker_command
-from .models import ACTIVE, CAPTION_PENDING, PENDING, DownloadSettings
+from .models import ACTIVE, PENDING, DownloadSettings
 from .queue_policy import transient_failure
 from .store import Store
 from .windows_job import WindowsJob
@@ -61,9 +62,9 @@ class WorkerProcess(QObject):
             self.process.write(b"cancel\n")
 
     def _read(self):
-        self.buffer += bytes(self.process.readAllStandardOutput())
-        while b"\n" in self.buffer:
-            line, self.buffer = self.buffer.split(b"\n", 1)
+        lines = (self.buffer + bytes(self.process.readAllStandardOutput())).split(b"\n")
+        self.buffer = lines.pop()
+        for line in lines:
             try:
                 event = json.loads(line)
                 if isinstance(event, dict):
@@ -131,6 +132,8 @@ class WorkerProcess(QObject):
 
 class QueueController(QObject):
     changed = Signal()
+    progress = Signal(str, dict)
+    uploads_changed = Signal()
     message = Signal(str)
     idle = Signal()
     models_changed = Signal()
@@ -146,6 +149,9 @@ class QueueController(QObject):
         self.caption_id: str | None = None
         self.model_workers: dict[str, WorkerProcess] = {}
         self.model_states: dict[str, dict] = {}
+        self.upload_workers: dict[str, WorkerProcess] = {}
+        self.uploads_started = False
+        store.recover_uploads()
         self.removing: set[str] = set()
         self.running = False
         self.paused_stages = {"download", "caption", "translation"}
@@ -157,11 +163,15 @@ class QueueController(QObject):
         self.run_jobs = set()
         self.notified = set()
         # A closed app never silently replays an overdue start at next launch.
-        for item in store.schedules():
-            if item["state"] == "pending" and datetime.fromisoformat(item["due"]) <= datetime.now(UTC):
-                store.schedule_state(item["id"], "missed")
+        self._schedule_revision = -1
+        self._schedules = []
+        self._last_dispatch = None
+        self._next_retry = None
+        self._waiting_models = {}
+        self._load_schedules()
+        self._run_schedules(datetime.now(UTC), startup=True)
         self.timer = QTimer(self)
-        self.timer.setInterval(400)
+        self.timer.setInterval(1000)
         self.timer.timeout.connect(self.tick)
         self.timer.start()
 
@@ -171,6 +181,8 @@ class QueueController(QObject):
         if self.maintenance or self.shutting_down:
             return
         self.running = True
+        self._last_dispatch = None
+        self.uploads_started = True
         self.started_stages.update({"download", "caption", "translation"} if stage is None else {stage})
         if stage is None:
             self.paused_stages.clear()
@@ -213,8 +225,42 @@ class QueueController(QObject):
             self.started_stages.add(stage)
             self.running = True
 
+    def _start_worker(self, worker, identifier):
+        # Connect QObject slots directly. A lambda closing over the parent can
+        # destroy it from inside a child's deferred deletion during shutdown.
+        worker.setObjectName(identifier)
+        worker.event.connect(self._worker_event)
+        worker.ended.connect(self._worker_ended)
+        worker.start()
+
+    @Slot(dict)
+    def _worker_event(self, event):
+        worker = self.sender()
+        key = worker.objectName()
+        if self.active.get(key) is worker:
+            self._event(key, event)
+        elif self.upload_workers.get(key) is worker:
+            self._upload_event(key, event)
+        elif self.model_workers.get(key) is worker:
+            self._model_event(key, event)
+
+    @Slot(int)
+    def _worker_ended(self, code):
+        worker = self.sender()
+        key = worker.objectName()
+        if self.active.get(key) is worker:
+            self._ended(key, code)
+        elif self.upload_workers.get(key) is worker:
+            self._upload_ended(key, code)
+        elif self.model_workers.get(key) is worker:
+            self._model_ended(key, code)
+
     def pump(self):
-        if self.store.closed or not self.running or self.shutting_down or self.maintenance:
+        if self.store.closed or self.shutting_down or self.maintenance:
+            return
+        self.pump_uploads()
+        if not self.running:
+            self._check_completion()
             return
         while self.stage_running("download") and len(self.active) < self.limit:
             job = self.store.next_queued()
@@ -228,37 +274,132 @@ class QueueController(QObject):
             self.active[job["id"]] = worker
             self.run_jobs.add(job["id"])
             self.notified.discard(job["id"])
-            worker.event.connect(lambda event, job_id=job["id"]: self._event(job_id, event))
-            worker.ended.connect(lambda code, job_id=job["id"]: self._ended(job_id, code))
-            worker.start()
+            self._start_worker(worker, job["id"])
             self.changed.emit()
         self._pump_captions()
         self._check_completion()
+
+    def pending_uploads(self):
+        return self.store.has_pending_uploads()
+
+    def pump_uploads(self):
+        if self.shutting_down or self.maintenance or not self.uploads_started or self.upload_workers:
+            return
+        candidate = self.store.next_upload(exclude=self.worker_ids())
+        if not candidate:
+            return
+        job, config = candidate
+        identifier = job["id"]
+        self.store.update_upload(identifier, state="uploading")
+        worker = WorkerProcess({"action": "drive_upload", "job": job, "config": config}, self)
+        self.upload_workers[identifier] = worker
+        self._start_worker(worker, identifier)
+        self.changed.emit()
+
+    def _upload_event(self, identifier, event):
+        kind = event.get("type")
+        if kind == "drive_progress":
+            self.store.update_upload(identifier, state="uploading", progress=100 * event["bytes"] / max(1, event["total"]))
+            self.uploads_changed.emit()
+            return
+        elif kind == "drive_completed":
+            self.store.update_upload(identifier, state="completed", progress=100, files=event["files"])
+            self.store.add_event(identifier, "drive", f"Uploaded and verified {len(event['files'])} files to Google Drive.")
+        elif kind in {"error", "cancelled"}:
+            state = "pending" if self.shutting_down or kind == "cancelled" and not self.uploads_started else "cancelled" if kind == "cancelled" else "failed"
+            self.store.update_upload(identifier, state=state, error=event.get("message", ""))
+            if state == "failed":
+                self.store.add_event(identifier, "drive", "Upload failed: " + event.get("message", ""))
+                self.message.emit("Google Drive upload failed. Local files are retained; use Retry failed uploads on Queue.")
+        self.changed.emit()
+
+    def _upload_ended(self, identifier, code):
+        worker = self.upload_workers.pop(identifier, None)
+        if self.store.upload_is_running(identifier):
+            self.store.update_upload(identifier, state="pending" if self.shutting_down else "failed",
+                                     error=f"Upload stopped (code {code}). Retry to resume.")
+        if worker:
+            worker.deleteLater()
+        self.changed.emit()
+        self.idle.emit()
+        self.pump_uploads()
+        self._check_completion()
+
+    def retry_uploads(self):
+        self.store.retry_uploads()
+        self.uploads_started = True
+        self.pump_uploads()
+        self.changed.emit()
+
+    def cancel_uploads(self):
+        self.uploads_started = False
+        for worker in list(self.upload_workers.values()):
+            worker.cancel()
+        self.changed.emit()
+
+    def resume_uploads(self):
+        self.uploads_started = True
+        self.pump_uploads()
+        self.changed.emit()
+
+    def _load_schedules(self):
+        self._schedule_revision = self.store.schedule_revision
+        self._schedules = [(datetime.fromisoformat(item["due"]), item) for item in self.store.pending_schedules()]
+
+    def _run_schedules(self, instant, *, startup=False):
+        if self._schedule_revision != self.store.schedule_revision:
+            self._load_schedules()
+        if not self._schedules or self._schedules[0][0] > instant:
+            return
+        for due, item in self._schedules:
+            if due > instant:
+                break
+            if startup:
+                self.store.schedule_state(item["id"], "missed")
+            elif self.store.schedule_state(item["id"], "executed"):
+                if item["action"] == "pause":
+                    self.pause(item["stage"])
+                else:
+                    self.start(item["stage"], dispatch=False)
+                self.message.emit(f"Scheduled {item['action']}: {item['stage']} queue")
+        self._load_schedules()
 
     def tick(self, instant=None):
         if self.store.closed:
             self.timer.stop()
             return
-        instant = instant or datetime.now(UTC)
         if self.shutting_down or self.maintenance:
             return
-        for item in self.store.schedules():
-            if item["state"] == "pending" and datetime.fromisoformat(item["due"]) <= instant:
-                if self.store.schedule_state(item["id"], "executed"):
-                    if item["action"] == "pause":
-                        self.pause(item["stage"])
-                    else:
-                        self.start(item["stage"], dispatch=False)
-                    self.message.emit(f"Scheduled {item['action']}: {item['stage']} queue")
-        for job in self.store.jobs():
-            if (job["status"] == "retry_wait" and not job["held"] and not job["removed"]
-                    and self.stage_running(job["stage"]) and datetime.fromisoformat(job["retry_at"]) <= instant
-                    and job["id"] not in self.active and job["id"] != self.caption_id):
-                self.store.update(job["id"], status=self.store.queued_status(job["stage"]), retry_at="",
-                                  **{self.store.stage_status_field(job["stage"]): "queued"})
-                self.changed.emit()
+        instant = instant or datetime.now(UTC)
+        self._run_schedules(instant)
+        if not self.running and not self.uploads_started and not self.run_jobs:
+            return
+        # Worker exits and user actions pump immediately. The timer handles deadlines
+        # and changes made outside the controller, including manually installed models.
+        state = (self.store.dispatch_revision, self.running, self.uploads_started,
+                 frozenset(self.paused_stages), self.limit, self.caption_id, len(self.active),
+                 len(self.model_workers), len(self.upload_workers), bool(self.run_jobs))
+        if state == self._last_dispatch and (self._next_retry is None or self._next_retry > instant):
+            if not any(key not in self.model_workers and is_ready(root, spec)
+                       for key, (root, spec) in self._waiting_models.items()):
+                return
+        self._last_dispatch = state
+        self._next_retry = None
+        retries = []
+        for job in self.store.retry_candidates() if self.running else ():
+            stage = job["stage"]
+            if not self.stage_running(stage) or job["id"] in self.active or job["id"] == self.caption_id:
+                continue
+            due = datetime.fromisoformat(job["retry_at"])
+            if due <= instant:
+                retries.append((job["id"], {"status": self.store.queued_status(stage), "retry_at": "",
+                                            self.store.stage_status_field(stage): "queued"}))
+            elif self._next_retry is None or due < self._next_retry:
+                self._next_retry = due
+        if retries:
+            self.store.update_jobs(retries)
+            self.changed.emit()
         self.pump()
-        self._check_completion()
 
     def _settled(self, identifier):
         job = self.store.get(identifier)
@@ -285,18 +426,20 @@ class QueueController(QObject):
 
     def _check_completion(self):
         if (not self.run_jobs or self.active or self.caption_id or self.model_workers
+                or self.upload_workers or self.pending_uploads()
                 or self.shutting_down or self.maintenance):
             return
-        jobs = self.store.jobs()
-        if any(not job["removed"] and job["status"] in ACTIVE | PENDING for job in jobs):
+        if self.store.has_unfinished_jobs():
             return
-        outcomes = [job for job in jobs if job["id"] in self.run_jobs]
-        success = len(outcomes) == len(self.run_jobs) and all(job["status"] == "completed" and not job["removed"]
-                                                           for job in outcomes)
+        outcomes = self.store.job_states(self.run_jobs)
+        success = len(outcomes) == len(self.run_jobs) and all(
+            job["status"] == "completed" and not job["removed"] and job["upload_state"] in {None, "completed"}
+            for job in outcomes
+        )
         self.run_jobs.clear()
         self.notification.emit("completion" if success else "failure", "Queue finished",
                                "All jobs completed." if success else "Queue finished with failed or cancelled jobs.")
-        ready = success and not any(item["state"] == "pending" for item in self.store.schedules())
+        ready = success and not self.store.pending_schedules()
         self.run_finished.emit(ready)
         if ready:
             self.completed_run.emit()
@@ -338,57 +481,80 @@ class QueueController(QObject):
 
     @property
     def busy(self):
-        return bool(self.active or self.caption_worker or self.model_workers)
+        return bool(self.active or self.caption_worker or self.model_workers or self.upload_workers)
 
     def _pump_captions(self):
-        if self.caption_id:
+        self._waiting_models.clear()
+        stages = [stage for stage in ("caption", "translation") if self.stage_running(stage)]
+        if self.caption_id or not stages:
             return
-        root = storage_folder(self.store)
-        for job in self.store.jobs():
-            if job["removed"] or job["held"] or job["id"] in self.active or job["status"] not in CAPTION_PENDING:
+        profiles = {}
+        waiting = []
+        selected = None
+        root = None
+        for candidate in self.store.caption_candidates(stages):
+            if candidate["id"] in self.active:
                 continue
-            stage = job["stage"]
-            if not self.stage_running(stage):
-                continue
-            settings = DownloadSettings.from_dict(job["settings"])
-            model_id = job.get("waiting_model_id") or (settings.translation_model if stage == "translation" else settings.caption_model)
+            if root is None:
+                root = storage_folder(self.store)
+            stage = candidate["stage"]
+            raw = candidate["settings"]
+            if raw not in profiles:
+                profiles[raw] = DownloadSettings.from_dict(json.loads(raw))
+            settings = profiles[raw]
+            model_id = candidate["waiting_model_id"] or (
+                settings.translation_model if stage == "translation" else settings.caption_model
+            )
             revision = (
-                settings.translation_revision
-                if model_id == settings.translation_model
+                settings.translation_revision if model_id == settings.translation_model
                 else settings.alignment_revision if model_id == settings.alignment_model
                 else settings.fallback_revision if model_id == settings.fallback_model
                 else settings.model_revision
             )
-            spec = model_spec(model_id, revision)
-            needs_speech = stage == "caption" and settings.caption_source == "local" and not job.get("cues_path")
-            if (
-                needs_speech or (job["status"] == "waiting_model" and job.get("waiting_model_id"))
-            ) and not is_ready(root, spec):
-                if job["status"] != "waiting_model":
-                    self.store.update(
-                        job["id"],
-                        status="waiting_model",
-                        **{self.store.stage_status_field(stage): "waiting_model"},
-                        error="Waiting for model. Click Download required model.",
-                        waiting_model_id=model_id,
-                    )
-                    self.changed.emit()
+            needs_speech = stage == "caption" and settings.caption_source == "local" and not candidate["cues_path"]
+            needs_model = needs_speech or (candidate["status"] == "waiting_model" and candidate["waiting_model_id"])
+            # A shared model folder can contain valid weights even when the
+            # current build has no inference runtime. Leave that job resumable.
+            missing_runtime = needs_model and not dependencies.local_models_available()
+            if needs_model and not missing_runtime and model_id not in self._waiting_models:
+                spec = model_spec(model_id, revision)
+                if not is_ready(root, spec):
+                    self._waiting_models[model_id] = root, spec
+            if missing_runtime or (needs_model and model_id in self._waiting_models):
+                runtime_notice = candidate["error"] == dependencies.LOCAL_MODELS_NOTICE
+                if candidate["status"] != "waiting_model" or runtime_notice != missing_runtime:
+                    waiting.append((candidate["id"], {
+                        "status": "waiting_model", self.store.stage_status_field(stage): "waiting_model",
+                        "error": dependencies.LOCAL_MODELS_NOTICE if missing_runtime
+                                 else "Waiting for model. Click Download required model.",
+                        "waiting_model_id": model_id,
+                    }))
                 continue
-            self.caption_id = job["id"]
-            self.run_jobs.add(job["id"])
-            self.notified.discard(job["id"])
-            self.store.update(job["id"], status="preparing", **{self.store.stage_status_field(stage): "preparing"}, progress=0, error="")
-            request = {"action": "caption_service", "job": {**job, "defer_translation": stage == "caption" and settings.translate}, "model_folder": str(root)}
-            if self.caption_worker:
-                self.caption_worker.submit(request)
-            else:
-                worker = WorkerProcess(request, self)
-                self.caption_worker = worker
-                worker.event.connect(self._caption_event)
-                worker.ended.connect(self._caption_ended)
-                worker.start()
-            self.changed.emit()
+            selected = candidate["id"]
             break
+        if waiting:
+            self.store.update_jobs(waiting)
+        if not selected:
+            if waiting:
+                self.changed.emit()
+            return
+        self._waiting_models.clear()
+        job = self.store.get(selected)
+        self.caption_id = selected
+        self.run_jobs.add(selected)
+        self.notified.discard(selected)
+        self.store.update(selected, status="preparing", **{self.store.stage_status_field(stage): "preparing"}, progress=0, error="")
+        request = {"action": "caption_service", "job": {**job, "defer_translation": stage == "caption" and settings.translate},
+                   "model_folder": str(root)}
+        if self.caption_worker:
+            self.caption_worker.submit(request)
+        else:
+            worker = WorkerProcess(request, self)
+            self.caption_worker = worker
+            worker.event.connect(self._caption_event)
+            worker.ended.connect(self._caption_ended)
+            worker.start()
+        self.changed.emit()
 
     def _caption_event(self, event):
         job_id = event.get("job_id")
@@ -423,6 +589,9 @@ class QueueController(QObject):
         self.pump()
 
     def start_model_download(self, model_id):
+        if not dependencies.local_models_available():
+            self.message.emit(dependencies.LOCAL_MODELS_NOTICE)
+            return
         if model_id in self.model_workers:
             return
         if self.model_in_use(model_id):
@@ -438,19 +607,27 @@ class QueueController(QObject):
             "bytes": 0,
             "total": model_spec(model_id)["bytes"],
         }
-        worker.event.connect(lambda event: self._model_event(model_id, event))
-        worker.ended.connect(lambda code: self._model_ended(model_id, code))
-        worker.start()
+        self._start_worker(worker, model_id)
         self.models_changed.emit()
         self.message.emit(f"Downloading {model_spec(model_id)['title']}. Follow progress on Models.")
 
     def model_in_use(self, model_id):
+        return model_id in self.models_in_use()
+
+    def models_in_use(self):
         if not self.caption_id:
-            return False
-        settings = DownloadSettings.from_dict(self.store.get(self.caption_id)["settings"])
-        return (settings.uses_local and model_id in {settings.caption_model, settings.fallback_model}) or (
-            settings.translate and settings.translation_model == model_id
-        ) or (settings.alignment_model == model_id)
+            return set()
+        job = self.store.get(self.caption_id)
+        if not job:
+            return set()
+        settings = DownloadSettings.from_dict(job["settings"])
+        active = {settings.alignment_model}
+        if settings.uses_local:
+            active.update((settings.caption_model, settings.fallback_model))
+        if settings.translate:
+            active.add(settings.translation_model)
+        active.discard("")
+        return active
 
     def _model_event(self, model_id, event):
         if event["type"] == "model_ready":
@@ -493,8 +670,30 @@ class QueueController(QObject):
         self.model_states.pop(model_id, None)
         self.models_changed.emit()
 
+    def _progress(self, job_id, event):
+        kind = event["type"]
+        if kind == "progress":
+            def number(value):
+                return value if isinstance(value, (int, float)) else None
+
+            fields = dict(progress=number(event.get("progress")) or 0, speed=number(event.get("speed")),
+                          eta=number(event.get("eta")))
+        elif kind == "translation_progress":
+            total = event["total"]
+            fields = dict(progress=event["done"] / total * 100 if total else 100,
+                          caption_preview=f"Translating {event['language']}: {event['done']}/{total} cues\n{event['preview']}")
+        else:
+            fields = dict(progress=event["progress"], processed_duration=event["processed"],
+                          caption_preview=event["preview"])
+        stamp = self.store.write_progress(job_id, fields)
+        if stamp:
+            self.progress.emit(job_id, {**fields, "updated": stamp})
+
     def _event(self, job_id: str, event: dict):
         kind = event.get("type")
+        if kind in {"progress", "caption_progress", "translation_progress"}:
+            self._progress(job_id, event)
+            return
         job = self.store.get(job_id)
         if not job:
             return
@@ -510,19 +709,10 @@ class QueueController(QObject):
             else:
                 fields["download_status"] = event["status"]
             self.store.update(job_id, **fields)
-        elif kind == "progress" and not cancelling:
-
-            def number(value):
-                return value if isinstance(value, (int, float)) else None
-
-            self.store.update(
-                job_id,
-                progress=number(event.get("progress")) or 0,
-                speed=number(event.get("speed")),
-                eta=number(event.get("eta")),
-            )
         elif kind == "title":
             self.store.update(job_id, title=event["title"])
+        elif kind == "metadata":
+            self.store.update(job_id, uploader=event.get("uploader", ""), upload_date=event.get("upload_date", ""))
         elif kind == "completed":
             self.store.update(
                 job_id,
@@ -590,20 +780,6 @@ class QueueController(QObject):
             self.store.upsert_track(job_id, event["track"])
             paths = [path for track in self.store.tracks(job_id) for path in track.get("export_paths", [])]
             self.store.update(job_id, caption_paths=paths)
-        elif kind == "translation_progress" and not cancelling:
-            total = event["total"]
-            self.store.update(
-                job_id,
-                progress=event["done"] / total * 100 if total else 100,
-                caption_preview=f"Translating {event['language']}: {event['done']}/{total} cues\n{event['preview']}",
-            )
-        elif kind == "caption_progress" and not cancelling:
-            self.store.update(
-                job_id,
-                progress=event["progress"],
-                processed_duration=event["processed"],
-                caption_preview=event["preview"],
-            )
         elif kind in {"error", "cancelled"}:
             status = (
                 "paused" if job["held"] else self.store.queued_status(stage)
@@ -633,6 +809,11 @@ class QueueController(QObject):
                 detail += " and disk offloading"
             if event.get("gpu_name"):
                 detail += " · " + event["gpu_name"]
+            if "gpu_layers" in event:
+                detail += f" · {event['gpu_layers']} GPU layers"
+            if event.get("placement_notes"):
+                detail += " · " + event["placement_notes"]
+            self.store.add_event(job_id, "runtime", detail)
             self.message.emit(detail)
         self.changed.emit()
 
@@ -686,6 +867,8 @@ class QueueController(QObject):
 
     def remove(self, job_ids):
         for job_id in job_ids:
+            if job_id in self.upload_workers:
+                self.upload_workers[job_id].cancel()
             if job_id in self.active or job_id == self.caption_id:
                 self.removing.add(job_id)
                 self.store.update(job_id, removed=1)
@@ -716,6 +899,7 @@ class QueueController(QObject):
 
     def shutdown(self):
         self.shutting_down = True
+        self.timer.stop()
         self.running = False
         for worker in list(self.active.values()):
             worker.cancel()
@@ -724,4 +908,6 @@ class QueueController(QObject):
                 self.caption_worker.cancel()
             self.caption_worker.process.closeWriteChannel()
         for worker in list(self.model_workers.values()):
+            worker.cancel()
+        for worker in list(self.upload_workers.values()):
             worker.cancel()
