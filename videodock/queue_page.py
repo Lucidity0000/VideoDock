@@ -15,6 +15,7 @@ from .icons import LILAC, icon
 from .layouts import TableLayout
 from .library_ui import SearchFilters
 from .queue_table import STAGES, QueueTable
+from .record_models import UploadModel
 from .table_order import RowOrder
 
 
@@ -103,7 +104,7 @@ class QueuePage(QWidget):
         self.transfers = label("", "muted")
         self.transfers.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.transfers)
-        self.upload_table = table(["Title", "Status", "Progress", "Output / error"])
+        self.upload_table = table(UploadModel())
         self.upload_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.upload_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         self.upload_table.setMaximumHeight(170)
@@ -126,5 +127,4 @@ class QueuePage(QWidget):
 
     def selected_ids(self):
         view = self.tabs.currentWidget()
-        return [view.item(index.row(), 0).data(Qt.ItemDataRole.UserRole)
-                for index in view.selectionModel().selectedRows()]
+        return [index.data(Qt.ItemDataRole.UserRole) for index in view.selectionModel().selectedRows()]

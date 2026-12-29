@@ -102,15 +102,20 @@ def main() -> int:
     cancel = threading.Event()
     requests = queue.Queue()
 
-    def read_control():
-        for line in controls:
-            if line.strip() == "cancel":
-                cancel.set()
-            elif line.strip().startswith("{"):
-                requests.put(json.loads(line))
-        requests.put(None)
+    def read_control(current_cancel):
+        try:
+            for line in controls:
+                if line.strip() == "cancel":
+                    current_cancel.set()
+                elif line.strip().startswith("{"):
+                    # Scope cancellation to the preceding request in pipe order.
+                    # A late cancel may arrive after that job already went idle.
+                    current_cancel = threading.Event()
+                    requests.put((json.loads(line), current_cancel))
+        finally:
+            requests.put((None, None))
 
-    threading.Thread(target=read_control, daemon=True).start()
+    threading.Thread(target=read_control, args=(cancel,), daemon=True).start()
 
     def emit(event: dict):
         # Escaping non-ASCII characters adds a second layer of protection without
@@ -145,9 +150,8 @@ def main() -> int:
                     caption_emit({"type": "cancelled"})
                 except Exception as exc:
                     caption_emit({"type": "error", "message": error_message(exc)})
-                cancel.clear()
                 caption_emit({"type": "caption_idle"})
-                request = requests.get()
+                request, cancel = requests.get()
         elif request["action"] == "component_change":
             from pathlib import Path
 

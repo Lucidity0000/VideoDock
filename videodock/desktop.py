@@ -84,12 +84,9 @@ class DesktopIntegration:
 
     def ready(self):
         window = self.window
-        return (not window.controller.active and not window.controller.caption_id and not window.controller.model_workers
-                and not window.controller.upload_workers and not window.controller.pending_uploads()
-                and not any(u["state"] == "failed" for u in window.store.uploads())
-                and not window.background and not getattr(window, "playlist_update_dialog", None)
-                and not window.controller.shutting_down and not window.closing
-                and not window.store.has_unfinished_jobs() and not window.store.pending_schedules())
+        return (not window.closing and not window.background and not getattr(window, "playlist_update_dialog", None)
+                and window.controller.can_finish_run() and not window.store.pending_schedules()
+                and not any(u["state"] == "failed" for u in window.store.uploads()))
 
     def check_countdown(self):
         self.tray.setToolTip(tr("VideoDock · " + self.window.summary.text()))

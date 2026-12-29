@@ -30,8 +30,8 @@ The Windows core takes **396.6 MiB** on disk. The desktop used **90.1 MiB of RAM
 
 The core handles video and audio, creator captions, subtitle imports and exports, saved lists, the library, queue, CLI and optional Drive uploads. It includes no AI models. The [Windows build](docs/development.md#windows-builds) is self-contained, including its Python runtime.
 
-1. For local transcription or translation, open **Models** and choose **Set up…** on a model. Start with **Whisper Base** on CPU for speech.
-2. Check the engine and model sizes. Select **CPU** or **NVIDIA**, then click **Install**. Uncheck the model if you only need the engine.
+1. Open **Models** to see what each model does and get a suggestion for your hardware. For speech on a CPU, start with **Whisper Small** or choose **Advanced → Whisper Base** for a smaller download. [Compare the options](docs/captions.md#choose-a-model).
+2. Choose a precision if available, then click **Set up…**. Check the engine and model sizes. Select **CPU** or **NVIDIA**, then click **Install**. Uncheck the model if you only need the engine.
 3. Choose **Use** to apply a downloaded model. **Models → Components** lets you switch devices, verify, repair or remove engines independently of your model files.
 
 Moving from 0.7.0? Keep the same data directory and model folder. The queue, settings and completed files carry over. Install just the engines your existing models need. See [engine sizes and offline use](docs/captions.md#local-engines).

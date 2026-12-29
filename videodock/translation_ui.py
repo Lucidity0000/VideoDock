@@ -18,10 +18,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .caption_models import task_models
 from .i18n import tr
 from .languages import language_name, supported_targets
-from .model_ui import refresh_download, refresh_selector
+from .model_ui import populate_selector, refresh_download, refresh_selector
 
 
 class SubtitlePreview(QLabel):
@@ -132,8 +131,7 @@ class TranslationPanel(QWidget):
         self.model = QComboBox()
         self.model.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.model.setMinimumContentsLength(16)
-        for spec in task_models("translation", usable_only=True):
-            self.model.addItem(tr(spec["title"]), spec["id"])
+        populate_selector(self.model, "translation")
         form.addRow(tr("Translation model"), self.model)
         self.model_status = QLabel(tr("Download once; translation then runs offline."))
         self.model_status.setObjectName("modelStatus")

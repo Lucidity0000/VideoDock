@@ -44,14 +44,15 @@ def shutdown_resource_sampling():
 atexit.register(shutdown_resource_sampling)
 
 
-def resource_snapshot(scope):
+def resource_snapshot(scope, *, wait=False):
     """Share one bounded sampling operation across open windows of this process."""
     global _application_sampler
     lock = _snapshot_locks[scope]
-    cached = _snapshot_cache.get(scope)
-    if not lock.acquire(blocking=False):
+    if not lock.acquire(blocking=wait):
+        cached = _snapshot_cache.get(scope)
         return cached[1] if cached else {}
     try:
+        cached = _snapshot_cache.get(scope)
         if cached and time.monotonic() - cached[0] < 1.5:
             return cached[1]
         if scope == "application":

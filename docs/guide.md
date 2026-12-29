@@ -103,7 +103,9 @@ An accepted fetch saves the entire incoming snapshot as the next comparison base
 
 ## Preview, queue and layout controls
 
-**Checked items can be hidden by filters.** The app queues all checked entries in preview order. Use **Checked only** and reset other filters to review them. Preview search includes title, URL, uploader and playlist. Sorting keeps checkboxes and per-item settings attached to each entry. Range selection uses original playlist positions.
+**Filters keep your checkmarks.** The preview shows how many checked videos are hidden. **Add selected to queue** includes all checked videos in preview order. To queue just the current results, choose **Filters… → Select shown only** first. This checks the visible videos and unchecks the rest. **Reset** clears the filters and keeps your selection.
+
+Preview search includes title, URL, uploader and playlist. Sorting keeps checkboxes and per-item settings attached to each entry. Range selection uses original playlist positions.
 
 **Existing download** checks the video identity across retained jobs. It shows **New**, **In queue**, **Downloaded**, **Missing file** or **Previous attempt**. A completed duplicate is skipped only when the recorded file still exists and its settings, destination and optional Drive target also match. Explicit duplicates get numbered names. Filename templates must include `%(id)s` and cannot create folders.
 

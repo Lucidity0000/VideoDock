@@ -106,10 +106,12 @@ def align(engine, cues, audio, root, settings, language, cancel, emit, duration)
             f"The alignment model does not support {language}. Choose a supported source language."
         )
     engine.release_speech()
-    segments = []
     with model_lock(root, spec):
         client = InferenceClient(spec, verify_model(root, spec, cancel), settings, cancel, emit)
-        try:
+
+        def segments():
+            # Convert each response before requesting the next. Word timings
+            # can be much larger than the final captions on long recordings.
             for cue in cues:
                 check_cancel(cancel)
                 # Small padding lets the aligner recover words adjacent to estimated cue boundaries.
@@ -127,9 +129,11 @@ def align(engine, cues, audio, root, settings, language, cancel, emit, duration)
                 if not words:
                     raise ValueError("The forced aligner returned no word times for a non-empty cue.")
                 aligned = timed_words(words, cue["text"].replace("\n", " "), start, end)
-                segments.append(SimpleNamespace(start=start, end=end, text=cue["text"], words=aligned))
+                yield SimpleNamespace(start=start, end=end, text=cue["text"], words=aligned)
+
+        try:
+            output = build_cues(segments(), settings, cancel, emit, duration)
         finally:
             client.close()
-    output = build_cues(segments, settings, cancel, emit, duration)
     validate_cues(output)
     return output

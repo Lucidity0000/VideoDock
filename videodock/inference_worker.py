@@ -19,6 +19,7 @@ from pathlib import Path
 from urllib.request import ProxyHandler, Request, build_opener
 
 from . import component_runtime, components
+from .cuda_runtime import index_toolkit, system_cuda_launcher
 from .dependencies import data_directory, resource_directory, subprocess_flags
 from .languages import NAMES
 from .memory_policy import cuda_free_mb, llama_placement, tensor_memory
@@ -343,38 +344,39 @@ class GGTranslationRuntime:
             port = listener.getsockname()[1]
         self.url = f"http://127.0.0.1:{port}"
         self.opener = build_opener(ProxyHandler({}))
+        args = [
+            "-m", str(next(path.glob("*.gguf"))),
+            "--host", "127.0.0.1", "--port", str(port), "--api-key", self.token,
+            *placement, "-c", "4096", "--parallel", "1", "--jinja", "--reasoning", "off",
+            "-lv", "4", "--no-webui",
+        ]
+        launcher = system_cuda_launcher() if device == "cuda" else None
+        toolkit = index_toolkit(cancel) if launcher else None
+        if toolkit:
+            try:
+                self._start_server(launcher, args, toolkit)
+            except OSError:
+                # The toolkit or launcher may have changed since verification.
+                toolkit = None
+        if not toolkit:
+            self._start_server(binary, args)
+        self._check_placement(device, options)
+        if toolkit:
+            self.info["cuda_toolkit"] = str(toolkit)
+
+    def _start_server(self, binary, args, toolkit=None):
         self.log = []
         self.memory_log = []
         self.process = subprocess.Popen(
-            [
-                str(binary),
-                "-m",
-                str(next(path.glob("*.gguf"))),
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(port),
-                "--api-key",
-                self.token,
-                *placement,
-                "-c",
-                "4096",
-                "--parallel",
-                "1",
-                "--jinja",
-                "--reasoning",
-                "off",
-                "-lv",
-                "4",
-                "--no-webui",
-            ],
+            [str(binary), *args],
+            env={**os.environ, "VIDEODOCK_CUDA_DIR": str(toolkit)} if toolkit else None,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             **subprocess_flags(),
         )
 
-        def read_log():
-            for line in self.process.stderr:
+        def read_log(stream):
+            for line in stream:
                 decoded = line.decode("utf-8", "replace")
                 self.log.append(decoded)
                 if any(word in decoded for word in ("fit_", "buffer size", "using device", "free memory")):
@@ -382,12 +384,17 @@ class GGTranslationRuntime:
                     self.memory_log[:] = self.memory_log[-40:]
                 self.log[:] = self.log[-250:]
 
-        threading.Thread(target=read_log, daemon=True).start()
+        reader = threading.Thread(target=read_log, args=(self.process.stderr,), daemon=True)
+        reader.start()
         deadline = time.monotonic() + 180
         while time.monotonic() < deadline:
-            if cancel.is_set():
+            if self.cancel.is_set():
+                self.close()
                 raise ValueError("Model loading cancelled.")
             if self.process.poll() is not None:
+                reader.join(timeout=1)
+                if toolkit and self.process.returncode == 78:
+                    raise OSError("The system CUDA launcher could not initialize.")
                 raise ValueError("Cannot start llama.cpp: " + "".join(self.log)[-3000:])
             try:
                 self.http("/health")
@@ -395,7 +402,10 @@ class GGTranslationRuntime:
             except OSError:
                 time.sleep(0.1)
         else:
+            self.close()
             raise ValueError("llama.cpp model loading timed out.")
+
+    def _check_placement(self, device, options):
         # --fit performs dry runs before the real load; report the final layout.
         logs = "".join(self.log)
         layouts = re.findall(r"offloaded (\d+)/(\d+) layers", logs)

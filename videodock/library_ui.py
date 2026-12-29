@@ -18,12 +18,13 @@ from PySide6.QtWidgets import (
 )
 
 from .caption_models import catalog
-from .i18n import texts, tr
+from .i18n import tr
 from .icons import decorate, icon
 from .layouts import TableLayout
 from .library import library_records, matches_record, record_languages, record_models
+from .record_models import LibraryModel
 from .table_order import RowOrder
-from .widgets import EmptyStateTable
+from .widgets import RecordTable
 
 
 class SearchFilters(QWidget):
@@ -153,7 +154,7 @@ class SearchFilters(QWidget):
 class LibraryPage(QWidget):
     def __init__(self, window, *, deferred=False):
         super().__init__(window)
-        self.window, self.store, self.records = window, window.store, {}
+        self.window, self.store = window, window.store
         self.ready = False
         if not deferred:
             self.build()
@@ -174,8 +175,7 @@ class LibraryPage(QWidget):
         self.count = QLabel(tr('{0} of {1} library entries', 0, 0))
         self.count.setObjectName("muted")
         self.count.setToolTip(tr("Library · saved media and list entries"))
-        self.entries = EmptyStateTable(0, 5)
-        self.entries.setHorizontalHeaderLabels(texts(["Title", "Collection", "Uploader", "Link", "Notes"]))
+        self.entries = RecordTable(LibraryModel())
         self.entries.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.entries.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.entries.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -205,10 +205,10 @@ class LibraryPage(QWidget):
 
     def selected(self):
         row = self.entries.currentRow()
-        return self.records.get(self.entries.item(row, 0).data(Qt.ItemDataRole.UserRole)) if row >= 0 else None
+        return self.entries.model().records[row] if row >= 0 else None
 
     def refresh(self, *_, jobs=None):
-        records = library_records(self.store, jobs)
+        records = library_records(self.store, self.store.desktop_jobs("library") if jobs is None else jobs)
         if records == self.all_records:
             return
         self.all_records = records
@@ -219,16 +219,8 @@ class LibraryPage(QWidget):
         records = self.row_order.ordered(self.all_records, lambda record: record["record_key"])
         query = self.filters.query()
         visible = [record for record in records if matches_record(record, query)]
-        self.records = {record["record_key"]: record for record in visible}
-        if not visible:
-            self.entries.empty_title.setText(tr("No matching library entries" if records else "Your library is empty"))
-            self.entries.empty_detail.setText(tr("Try another search or reset the filters." if records else
-                                                 "Save a list or finish a download to see it here."))
-        with self.entries.refresh_rows():
-            self.entries.setRowCount(len(visible))
-            for row, record in enumerate(visible):
-                for col, value in enumerate((record["title"], record["collection"], record.get("uploader", ""), record["url"], record.get("notes", ""))):
-                    self.entries.update_cell(row, col, str(value), record["record_key"], tr(str(value)))
+        self.entries.set_filtered_empty(tr("No matching library entries") if records and not visible else "")
+        self.entries.model().replace(visible)
         self.count.setText(tr('{0} of {1} library entries', len(visible), len(records)))
 
     def edit_note(self):
@@ -260,8 +252,9 @@ class LibraryPage(QWidget):
         record = self.selected()
         if record and record.get("job_id"):
             self.window.history_filters.reset()
-            self.window.tabs.setCurrentWidget(self.window.history.parentWidget())
-            for row in range(self.window.history.rowCount()):
-                if self.window.history.item(row, 0).data(Qt.ItemDataRole.UserRole) == record["job_id"]:
-                    self.window.history.selectRow(row)
+            self.window.tabs.setCurrentWidget(self.window.history_page)
+            history = self.window.history
+            for row, job in enumerate(history.model().records):
+                if job["id"] == record["job_id"]:
+                    history.selectRow(row)
                     break

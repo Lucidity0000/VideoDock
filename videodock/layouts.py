@@ -126,8 +126,6 @@ class CollapsiblePane(QFrame):
         self.store, self.key, self.content = store, key, content
         self.setObjectName("panel")
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(15, 10, 15, 13)
-        layout.setSpacing(8)
         row = QHBoxLayout()
         row.setSpacing(6)
         self.header = row
@@ -143,15 +141,22 @@ class CollapsiblePane(QFrame):
         row.addWidget(self.toggle)
         layout.addLayout(row)
         layout.addWidget(content, 1)
+        self.set_compact(False)
         self.toggle.toggled.connect(self.set_collapsed)
         self.toggle.setChecked(bool(store.preference(key, False)))
         self.set_collapsed(self.toggle.isChecked())
+
+    def set_compact(self, compact):
+        self.layout().setContentsMargins(15, 5 if compact else 10, 15, 7 if compact else 13)
+        self.layout().setSpacing(4 if compact else 8)
+        if self.toggle.isChecked():
+            self.setMaximumHeight(self.sizeHint().height())
 
     def set_collapsed(self, collapsed):
         self.content.setVisible(not collapsed)
         self.toggle.setText(tr("Restore" if collapsed else "Minimize"))
         decorate(self.toggle, "down" if collapsed else "up", size=15)
-        self.setMaximumHeight(self.layout().itemAt(0).sizeHint().height() + 25 if collapsed else 16777215)
+        self.setMaximumHeight(self.sizeHint().height() if collapsed else 16777215)
         if bool(self.store.preference(self.key, False)) != bool(collapsed):
             self.store.set_preference(self.key, bool(collapsed))
 

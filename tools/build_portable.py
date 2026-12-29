@@ -22,7 +22,7 @@ VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["
 TOOLS = ("deno.exe", "ffprobe.exe", "ffmpeg.exe", "yt-dlp.exe", "ffmpeg-LICENSE")
 WORKER_MODULES = """
 __init__ additional_captions caption_models caption_pipeline captions component_install component_runtime
-components dependencies drive engine inference_client inference_worker languages media memory_policy
+components cuda_runtime dependencies drive engine inference_client inference_worker languages media memory_policy
 models processes subtitles transcription translation updater windows_job worker
 """.split()
 

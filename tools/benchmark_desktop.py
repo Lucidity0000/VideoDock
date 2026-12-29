@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 
-def run(root, count, preview_count):
+def run(root, count, preview_count, *, workspace=False):
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     os.environ["VIDEODOCK_DATA_DIR"] = str(root)
     from PySide6.QtGui import QFontDatabase, QImageReader
@@ -96,6 +96,14 @@ def run(root, count, preview_count):
         assert store.get(identifier)["progress"] == 11
         assert window.queue.cellWidget(0, 4).value() == 11
         memory("with_preview")
+        if workspace:
+            measure("open_queue", lambda: window.tabs.setCurrentWidget(window.queue_page))
+            assert window.queue_page.queues["download"].rowCount() == (count + 1) // 2
+            measure("open_history", lambda: window.tabs.setCurrentWidget(window.history_page))
+            assert window.history.rowCount() == count // 2
+            measure("open_library", lambda: window.tabs.setCurrentWidget(window.library))
+            assert window.library.entries.rowCount() == count // 2 + preview_count
+            memory("workspace")
         measure("close", window.close)
     finally:
         store.close()
@@ -106,6 +114,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jobs", type=int, default=500)
     parser.add_argument("--preview", type=int, default=200)
+    parser.add_argument("--workspace", action="store_true", help="Also visit Queue, History and Library")
     parser.add_argument("--source", type=Path, default=ROOT, help="Benchmark this local VideoDock source tree")
     args = parser.parse_args()
     if min(args.jobs, args.preview) < 1:
@@ -115,4 +124,4 @@ if __name__ == "__main__":
     sys.path.insert(0, str(args.source.resolve()))
     os.environ["VIDEODOCK_RESOURCE_DIR"] = str(ROOT)
     with tempfile.TemporaryDirectory() as folder:
-        print(json.dumps(run(Path(folder), args.jobs, args.preview), indent=2))
+        print(json.dumps(run(Path(folder), args.jobs, args.preview, workspace=args.workspace), indent=2))

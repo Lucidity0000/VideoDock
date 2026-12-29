@@ -224,9 +224,16 @@ class WindowShell(QWidget):
 
     def resizeEvent(self, event):
         self.sidebar.adapt(event.size().width())
-        short = event.size().height() < 670
+        short = event.size().height() < 680
         if short != self.short_window:
             self.short_window = short
             self.body_layout.setContentsMargins(*((16, 6, 16, 4) if short else (22, 14, 22, 9)))
             self.body_layout.setSpacing(6 if short else 10)
+            # Keep the first result visible beside the filter controls at minimum height.
+            window = self.window()
+            window.preview_body.layout().setSpacing(5 if short else 9)
+            window.preview_pane.set_compact(short)
+            window.queue_pane.set_compact(short)
+            if window.preview_pane.toggle.isChecked():
+                window.resize_download_panes()
         super().resizeEvent(event)

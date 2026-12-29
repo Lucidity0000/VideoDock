@@ -6,7 +6,7 @@
 
 ## Local engines
 
-Open **Models**. Click **Set up…** beside a model to see its engine, device options and combined download estimate. Leave **Also download** checked to get the model after the engine passes its startup check. Uncheck it to install the engine alone. When the model is ready, choose **Use**. To transcribe a local recording, try **Whisper Base** on CPU, import the recording from **History** and start **Captioning**.
+Open **Models**. Click **Set up…** beside a model to see its engine, device options and combined download estimate. Leave **Also download** checked to get the model after the engine passes its startup check. Uncheck it to install the engine alone. When the model is ready, choose **Use**. To transcribe a local recording, try **Whisper Small** on CPU, import the recording from **History** and start **Captioning**.
 
 ![Components dialog with CPU and NVIDIA choices and estimated download sizes](components.png)
 
@@ -44,17 +44,36 @@ Qwen and Transformers share the speech engine for audio preparation. Installing 
 
 Each queued item keeps its settings and pinned model revision. Use **Item settings** to override a single entry in a playlist or batch.
 
+### Choose a model
+
+Open **Models → Speech models** for the **Recommended** list. Select **Advanced** for Whisper Base, Distil-Whisper Large v3.5 and ARK-ASR-3B. Each card describes what the model does. In **Download settings**, hover over a model to see the same guidance. You can still select installed advanced models there.
+
+| What you want to do | Where to start |
+| --- | --- |
+| Caption everyday videos on a CPU | Whisper Small, or **Advanced → Whisper Base** if memory is limited |
+| Process long videos quickly on an NVIDIA GPU | Whisper Large v3 Turbo |
+| Transcribe Chinese speech and dialects | Qwen3-ASR-1.7B in 4-bit for lower memory use or BF16 for the original weights |
+| Retry difficult multilingual speech | Whisper Large v3 or ARK-ASR-0.6B as a [failed segment fallback](#recover-a-caption-job) |
+| Work exclusively in English | **Advanced → Distil-Whisper Large v3.5** |
+| Translate subtitles on a CPU | M2M100 418M |
+| Translate dialogue with Index | Start with 4-bit 2B for speed or 4-bit 9B for nuanced dialogue |
+| Match subtitle timing to the audio | Qwen3-ForcedAligner-0.6B with an existing transcript |
+
+On a Qwen3-ASR or Index card, choose **4-bit** or **BF16**. For Index, the original BF16 weights are marked **Advanced**. Each precision has its own size, engine requirements, installation and progress. The check mark beside a precision means its files are installed. Choosing a precision only changes the card. **Use** applies the selected package to new jobs. Existing jobs retain their model IDs and revisions.
+
+VideoDock checks the first NVIDIA GPU reported by `nvidia-smi` when you open Models. Suggestions use total VRAM, with lighter options below 8 GiB and CPU suggestions below 4 GiB or when the GPU information is unavailable. Free memory and engine support vary. These suggestions leave your device and model selections unchanged.
+
 ### Install a speech model
 
 Open **Models → Speech models**. Check the language coverage, license and package size. Hover over details for the revision and storage path. **Set up…** appears if the engine is missing. **Download** installs one model package and verifies each file against its SHA-256 hash. **Use** selects an installed package and opens its settings.
 
 | Model | Coverage | Pinned package bytes | Use |
 |---|---|---:|---|
-| Base | Multilingual | 147,882,941 | Smallest CPU option |
+| Base | Multilingual | 147,882,941 | Advanced · Smallest CPU option |
 | Small | Multilingual | 486,212,372 | Default CPU preset |
-| Large v3 Turbo | Multilingual | 1,621,665,983 | Default compatible-GPU preset |
+| Large v3 Turbo | Multilingual | 1,621,665,983 | Fast transcription on a compatible GPU |
 | Large v3 | Multilingual | 3,090,835,702 | Quality preset |
-| Distil Large v3.5 | English only | 1,516,479,656 | English preset |
+| Distil Large v3.5 | English only | 1,516,479,656 | Advanced · English recordings |
 
 Package sizes describe disk space. Leave additional room for memory and temporary files. The storage folder is independent of the media destination. Changing the model folder selects a separate library and keeps the old one intact.
 

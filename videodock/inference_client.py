@@ -12,12 +12,13 @@ import time
 
 from . import components
 from .caption_models import check_cancel
+from .cuda_runtime import system_cuda_launcher
 from .dependencies import data_directory, resource_directory, subprocess_flags
 from .memory_policy import custom_placement, placement_options
 from .processes import Cancelled
 
 
-def inference_command(*, source=False):
+def inference_command(*, source=False, index_cuda=False):
     root = resource_directory()
     if components.managed():
         from .dependencies import packaged_worker_command
@@ -26,6 +27,8 @@ def inference_command(*, source=False):
             return packaged_worker_command(root, "videodock.inference_worker")
         return [sys.executable, "-m", "videodock.inference_worker"]
     python = root / ".venv-inference/Scripts/python.exe"
+    if index_cuda and python.is_file() and system_cuda_launcher():
+        source = True
     if (source or os.environ.get("VIDEODOCK_INFERENCE_SOURCE") == "1") and not getattr(sys, "frozen", False):
         if python.is_file():
             return [str(python), "-m", "videodock.inference_worker"]
@@ -79,7 +82,10 @@ class InferenceClient:
             HF_MODULES_CACHE=str(data_directory() / "runtime-cache/modules"),
         )
         self.process = subprocess.Popen(
-            inference_command(source=custom_placement(self.settings)),
+            inference_command(
+                source=custom_placement(self.settings),
+                index_cuda=self.device == "cuda" and components.family_for(self.spec) == "index",
+            ),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

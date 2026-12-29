@@ -23,13 +23,18 @@ TERMINAL = {"completed", "partial", "failed", "cancelled"}
 DEFAULT_TEMPLATE = "%(title).160s [%(id)s]"
 
 
-def validate_url(value: str) -> str:
-    value = value.strip()
+def _parse_web_url(value: str):
     parsed = urlparse(value)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         raise ValueError(f"Use a complete http:// or https:// link: {value[:100]}")
     if parsed.username or parsed.password:
         raise ValueError("Links containing passwords are not supported.")
+    return parsed
+
+
+def validate_url(value: str) -> str:
+    value = value.strip()
+    _parse_web_url(value)
     return value
 
 
@@ -49,7 +54,12 @@ def parse_urls(text: str) -> list[str]:
 def canonical_url(url: str) -> str:
     if url.startswith("file:"):
         return url.casefold()
-    parsed = urlparse(validate_url(url))
+    return canonical_web_url(url)
+
+
+def canonical_web_url(url: str) -> str:
+    """Validate a web link and derive its video identity in one pass."""
+    parsed = _parse_web_url(url.strip())
     host = (parsed.hostname or "").lower().removeprefix("www.")
     if host == "youtu.be":
         return "youtube:" + parsed.path.strip("/").split("/")[0]

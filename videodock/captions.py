@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import json
 import math
 import os
 import re
 import threading
+from collections.abc import Iterable
 from dataclasses import replace
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+from types import SimpleNamespace
 
-from .caption_models import check_cancel, is_ready, model_lock, model_spec, verify_model
+from .caption_models import check_cancel, is_ready, model_lock, verify_model
 from .dependencies import find_binary
 from .models import DownloadSettings
 from .processes import run_lines
@@ -45,7 +49,7 @@ def build_cues(
         check_cancel(cancel)
         words = list(segment.words or [])
         if not words:
-            words = [type("Word", (), {"start": segment.start, "end": segment.end, "word": segment.text})()]
+            words = [SimpleNamespace(start=segment.start, end=segment.end, word=segment.text)]
         text = ""
         start = end = 0.0
 
@@ -116,36 +120,58 @@ def validate_cues(cues: list[dict]):
         previous = end
 
 
-def subtitle_text(cues: list[dict], fmt: str) -> str:
+def subtitle_blocks(cues: list[dict], fmt: str) -> Iterable[str]:
     validate_cues(cues)
     vtt = fmt == "vtt"
-    blocks = ["WEBVTT\n"] if vtt else []
+    if vtt:
+        yield "WEBVTT\n\n"
+    elif not cues:
+        yield "\n"
     for index, cue in enumerate(cues, 1):
-        blocks.append(
-            f"{index}\n{timestamp(cue['start'], vtt)} --> {timestamp(cue['end'], vtt)}\n{cue['text'].strip()}\n"
-        )
-    return "\n".join(blocks) + "\n"
+        yield f"{index}\n{timestamp(cue['start'], vtt)} --> {timestamp(cue['end'], vtt)}\n{cue['text'].strip()}\n\n"
 
 
-def atomic_text(path: Path, text: str):
-    temporary = path.with_name(path.name + ".tmp")
+def subtitle_text(cues: list[dict], fmt: str) -> str:
+    return "".join(subtitle_blocks(cues, fmt))
+
+
+def atomic_json(path: Path, value, *, indent=2):
+    """Write checkpoints incrementally, keeping the previous file until all encoding succeeds."""
+    atomic_text(path, json.JSONEncoder(ensure_ascii=False, indent=indent).iterencode(value))
+
+
+def atomic_text(path: Path, text: str | Iterable[str]):
+    temporary = NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=path.parent,
+                                  suffix=".tmp", delete=False)
     try:
-        with temporary.open("w", encoding="utf-8", newline="\n") as output:
-            output.write(text)
+        with temporary as output:
+            if isinstance(text, str):
+                output.write(text)
+            else:
+                output.writelines(text)
             output.flush()
             os.fsync(output.fileno())
-        os.replace(temporary, path)
+        os.replace(temporary.name, path)
     finally:
-        temporary.unlink(missing_ok=True)
+        Path(temporary.name).unlink(missing_ok=True)
+
+
+def sidecar_cues_path(sidecar: Path) -> Path:
+    return sidecar.with_name(sidecar.name + ".cues.json")
 
 
 def reserve_sidecar(source: Path, destination: Path, language: str, fmt: str) -> Path:
+    """Claim both output names exclusively, even if only one older file remains."""
     path = destination / f"{source.stem}.{language}.{fmt}"
     counter = 1
     while True:
         try:
-            with path.open("xb"):
-                pass
+            path.touch(exist_ok=False)
+            try:
+                sidecar_cues_path(path).touch(exist_ok=False)
+            except BaseException:
+                path.unlink(missing_ok=True)
+                raise
             return path
         except FileExistsError:
             path = destination / f"{source.stem}.{language} ({counter}).{fmt}"
@@ -246,34 +272,12 @@ class CaptionEngine:
 
         return transcribe_segments(self, source, work, root, settings, cancel, emit, duration)
 
-    def _transcribe_segment(self, source, work, root, settings, cancel, emit, duration):
+    def _transcribe_segment(self, audio, root, spec, settings, cancel, emit, duration):
+        """Consume the 16 kHz mono PCM clip already prepared by transcribe_segments."""
         self.alignment_segments = []
-        spec = model_spec(settings.caption_model, settings.model_revision)
         if not is_ready(root, spec):
             raise WaitingForModel("Waiting for speech model. Click Download required model.", spec["id"])
         with model_lock(root, spec):
-            emit({"type": "status", "status": "preparing"})
-            audio = work / "audio.wav"
-            command = [
-                find_binary("ffmpeg"),
-                "-y",
-                "-nostdin",
-                "-v",
-                "error",
-                "-i",
-                str(source),
-                "-vn",
-                "-ac",
-                "1",
-                "-ar",
-                "16000",
-                "-c:a",
-                "pcm_s16le",
-                str(audio),
-            ]
-            if not command[0]:
-                raise ValueError("FFmpeg is required to prepare audio.")
-            run_lines(command, cancel, lambda _: None)
             emit({"type": "status", "status": "transcribing"})
             if spec.get("format"):
                 from .additional_captions import transcribe

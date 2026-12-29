@@ -176,6 +176,56 @@ def test_model_resume_repair_integrity_and_removal(tmp_path, monkeypatch):
     assert not is_ready(tmp_path, spec)
 
 
+def test_verify_healthy_model_needs_no_second_copy(tmp_path, monkeypatch):
+    spec, content = small_spec()
+    monkeypatch.setattr(caption_models, "model_spec", lambda _: spec)
+    monkeypatch.setattr(caption_models, "urlopen", lambda *_, **__: Response(content))
+    events = []
+    download_model(tmp_path, "base", threading.Event(), events.append)
+    ready = model_path(tmp_path, spec)
+    original = (ready / "model.bin").stat().st_ino
+    monkeypatch.setattr(caption_models, "check_destination", lambda *_: pytest.fail("Reserved extra space"))
+    monkeypatch.setattr(caption_models, "urlopen", lambda *_: pytest.fail("Unexpected download"))
+    download_model(tmp_path, "base", threading.Event(), events.append)
+    assert (ready / "model.bin").stat().st_ino == original
+    assert events[-1]["type"] == "model_ready"
+    assert not (tmp_path / ".staging/base" / spec["revision"]).exists()
+
+
+@pytest.mark.parametrize("hardlinks", [True, False])
+def test_model_repair_reuses_later_shards(tmp_path, monkeypatch, hardlinks):
+    spec, content = small_spec()
+    weights = b"large-shard" * 32
+    spec["files"].append({"name": "weights", "size": len(weights), "sha256": hashlib.sha256(weights).hexdigest()})
+    spec["bytes"] += len(weights)
+    monkeypatch.setattr(caption_models, "model_spec", lambda _: spec)
+    ready = model_path(tmp_path, spec)
+    ready.mkdir(parents=True)
+    (ready / "weights").write_bytes(weights)
+    stage = tmp_path / ".staging/base" / spec["revision"]
+    stage.mkdir(parents=True)
+    (stage / "weights.part").write_bytes(b"old")
+    checks = []
+    monkeypatch.setattr(caption_models, "check_destination", lambda _, n: checks.append(n - caption_models.MIN_FREE))
+    if not hardlinks:
+        def unsupported(*args):
+            raise OSError("Hard links unsupported")
+
+        monkeypatch.setattr(Path, "hardlink_to", unsupported)
+
+    def fetch(request, **kwargs):
+        assert request.full_url.endswith("/model.bin")
+        assert (ready / "weights").samefile(stage / "weights") == hardlinks
+        return Response(content)
+
+    monkeypatch.setattr(caption_models, "urlopen", fetch)
+    download_model(tmp_path, "base", threading.Event(), lambda _: None)
+    assert checks == ([len(content)] if hardlinks else [len(weights), len(content)])
+    assert (ready / "weights").read_bytes() == weights
+    assert not (ready / "weights.part").exists()
+    assert is_ready(tmp_path, spec)
+
+
 def test_model_bad_hash_disk_full_and_cancel(tmp_path, monkeypatch):
     spec, content = small_spec()
     monkeypatch.setattr(caption_models, "model_spec", lambda _: spec)

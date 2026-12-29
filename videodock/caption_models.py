@@ -98,37 +98,67 @@ def verify_model(root: Path, spec: dict, cancel: threading.Event) -> Path:
     return path
 
 
+def _reuse_model_files(root, spec, installed, stage, cancel):
+    """Keep verified shards on disk once while a repair is staged."""
+    reused = set()
+    for entry in spec["files"]:
+        check_cancel(cancel)
+        name = entry["name"]
+        target = stage / name
+        if not verify_file(target, entry, cancel):
+            target.unlink(missing_ok=True)
+            if name not in installed:
+                continue
+            source = installed[name]
+            try:
+                target.hardlink_to(source)
+            except OSError:
+                check_destination(root, entry["size"] + MIN_FREE)
+                shutil.copyfile(source, target)
+                if not verify_file(target, entry, cancel):
+                    target.unlink(missing_ok=True)
+                    raise ValueError(f"Integrity check failed while copying {name}.") from None
+        # Never publish an obsolete partial download alongside a verified file.
+        (stage / (name + ".part")).unlink(missing_ok=True)
+        reused.add(name)
+    return reused
+
+
 def download_model(root: Path, model_id: str, cancel: threading.Event, emit):
     spec = model_spec(model_id)
     with model_lock(root, spec):
         stage = root / ".staging" / spec["id"] / spec["revision"]
-        stage.mkdir(parents=True, exist_ok=True)
         ready = model_path(root, spec)
         backup = ready.with_name(ready.name + ".old")
         if not ready.exists() and backup.exists():
             os.replace(backup, ready)
+        done = {"type": "model_ready", "model_id": model_id, "revision": spec["revision"], "path": str(ready)}
+        check_cancel(cancel)
+        installed = {f["name"]: ready / f["name"] for f in spec["files"]
+                     if verify_file(ready / f["name"], f, cancel)}
+        if (len(installed) == len(spec["files"]) and not stage.exists()
+                and not backup.exists() and is_ready(root, spec)):
+            check_cancel(cancel)
+            emit(done)
+            return
+        stage.mkdir(parents=True, exist_ok=True)
+        reused = _reuse_model_files(root, spec, installed, stage, cancel)
+        remaining = sum(f["size"] for f in spec["files"] if f["name"] not in reused)
         completed = 0
         last_update = 0.0
         for entry in spec["files"]:
             check_cancel(cancel)
             target = stage / entry["name"]
-            # Repair can reuse any intact installed files without downloading them again.
-            installed = ready / entry["name"]
-            if not target.exists() and verify_file(installed, entry, cancel):
-                check_destination(root, entry["size"] + MIN_FREE)
-                shutil.copyfile(installed, target)
-            if verify_file(target, entry, cancel):
+            if entry["name"] in reused:
                 completed += entry["size"]
                 continue
-            target.unlink(missing_ok=True)
             partial = target.with_name(target.name + ".part")
             offset = partial.stat().st_size if partial.exists() else 0
             if offset > entry["size"]:
                 partial.unlink()
                 offset = 0
             if offset < entry["size"]:
-                remaining = spec["bytes"] - completed - offset
-                check_destination(root, remaining + MIN_FREE)
+                check_destination(root, remaining - offset + MIN_FREE)
                 url = (
                     f"https://huggingface.co/{spec['repository']}/resolve/{spec['revision']}/{entry['name']}"
                 )
@@ -183,6 +213,7 @@ def download_model(root: Path, model_id: str, cancel: threading.Event, emit):
                 partial.unlink(missing_ok=True)
                 raise ValueError(f"Integrity check failed for {entry['name']}. Retry to repair this file.")
             os.replace(partial, target)
+            remaining -= entry["size"]
             completed += entry["size"]
         check_cancel(cancel)
         (stage / "ready.json").write_text(
@@ -190,7 +221,6 @@ def download_model(root: Path, model_id: str, cancel: threading.Event, emit):
         )
         ready.parent.mkdir(parents=True, exist_ok=True)
         # The marker becomes visible only after the complete verified directory is published.
-        backup = ready.with_name(ready.name + ".old")
         if backup.exists():
             shutil.rmtree(backup)
         if ready.exists():
@@ -203,7 +233,7 @@ def download_model(root: Path, model_id: str, cancel: threading.Event, emit):
             raise
         if backup.exists():
             shutil.rmtree(backup)
-        emit({"type": "model_ready", "model_id": model_id, "revision": spec["revision"], "path": str(ready)})
+        emit(done)
 
 
 def remove_model(root: Path, model_id: str):

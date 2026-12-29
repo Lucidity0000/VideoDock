@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from tools.dedupe_inference import dedupe  # noqa: E402
 from tools.fetch_inference_runtime import main as fetch_runtime  # noqa: E402
 
 
@@ -66,6 +67,7 @@ def main():
     subprocess.run([str(python), "-m", "pip", "install", "-r", str(ROOT / "requirements-inference.lock.txt"),
                     "--index-url", "https://pypi.org/simple", *flags], check=True)
     subprocess.run([str(python), "-m", "pip", "check"], check=True)
+    dedupe(apply=True)
 
 
 if __name__ == "__main__":

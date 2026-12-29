@@ -36,6 +36,7 @@ QPushButton:pressed { background: #20222d; }
 QPushButton#subtle, QPushButton#iconButton, QPushButton#navAction {
   background: transparent; color: #b2b9cc; border: 1px solid transparent; }
 QPushButton#subtle { padding: 5px 8px; }
+QPushButton#precision { padding: 4px 9px; font-size: 12px; }
 QPushButton#iconButton { padding: 2px; }
 QPushButton#navAction { text-align: left; padding: 4px 11px; font-size: 14px; font-weight: 500; border-radius: 8px; }
 QPushButton#navAction[compact="true"] { text-align: center; padding: 0; }
@@ -78,12 +79,12 @@ QSpinBox::down-button, QDoubleSpinBox::down-button { subcontrol-origin: border; 
   width: 23px; border: 0; }
 QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image: url(@ASSETS@/chevron-up.svg); width: 10px; height: 10px; }
 QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image: url(@ASSETS@/chevron-down.svg); width: 10px; height: 10px; }
-QTableWidget { background: #171922; alternate-background-color: #1a1c26;
+QTableView { background: #171922; alternate-background-color: #1a1c26;
   border: 1px solid #2e3240; border-radius: 8px; gridline-color: #2b2f3d;
   selection-background-color: #363556; selection-color: #ffffff; outline: 0; }
-QTableWidget::item { padding: 0 6px; border: 0; border-bottom: 1px solid #242734; }
-QTableWidget::item:selected { background: #363556; color: #ffffff; }
-QTableWidget::item:hover:!selected { background: #242735; }
+QTableView::item { padding: 0 6px; border: 0; border-bottom: 1px solid #242734; }
+QTableView::item:selected { background: #363556; color: #ffffff; }
+QTableView::item:hover:!selected { background: #242735; }
 QHeaderView { background: #20232e; }
 QHeaderView::section { background: #222530; border: 0; border-bottom: 1px solid #313544;
   padding: 6px 5px; color: #b8bed2; font-size: 12px; font-weight: 600; }
@@ -98,9 +99,9 @@ QTabBar::tab:hover { color: #e4e5fa; background: #242632; }
 QTabBar::tab:selected { color: #beb5ff; border-bottom-color: #a69aff; font-weight: 600; }
 QTabBar::tear { width: 0; }
 QCheckBox { spacing: 8px; background: transparent; }
-QCheckBox::indicator, QListWidget::indicator, QTableWidget::indicator {
+QCheckBox::indicator, QListWidget::indicator, QTableView::indicator {
   width: 15px; height: 15px; border: 1px solid #62687e; border-radius: 4px; background: #13151e; }
-QCheckBox::indicator:checked, QListWidget::indicator:checked, QTableWidget::indicator:checked {
+QCheckBox::indicator:checked, QListWidget::indicator:checked, QTableView::indicator:checked {
   background: #aa9fff; border-color: #aa9fff; image: url(@ASSETS@/check.svg); }
 QCheckBox::indicator:focus { border-color: #d4ceff; }
 QCheckBox:disabled { color: #788096; }

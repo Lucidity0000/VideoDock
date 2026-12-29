@@ -1,6 +1,17 @@
-"""Conservative retry classification; permanent failures require an explicit retry."""
+"""Queue decisions shared by live workers and restart recovery."""
 
 import re
+
+
+def interrupted_status(job, fallback):
+    """Preserve an explicit user action even if a worker never acknowledges it."""
+    if job["removed"]:
+        return "cancelled"
+    if job["held"]:
+        return "paused"
+    if job["status"] == "cancelling":
+        return "cancelled"
+    return fallback
 
 
 def transient_failure(message):

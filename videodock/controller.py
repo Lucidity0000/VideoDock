@@ -12,7 +12,7 @@ from . import components, dependencies
 from .caption_models import is_ready, model_spec, remove_model, storage_folder
 from .dependencies import resource_directory, subprocess_flags, worker_command
 from .models import ACTIVE, PENDING, DownloadSettings
-from .queue_policy import transient_failure
+from .queue_policy import interrupted_status, transient_failure
 from .store import Store
 from .windows_job import WindowsJob
 
@@ -276,7 +276,9 @@ class QueueController(QObject):
             return
         while self.stage_running("download") and len(self.active) < self.limit:
             job = self.store.next_queued()
-            if not job:
+            # Retry can requeue a failed transfer before its process exits.
+            # The exit handler will pump again once its working folder is free.
+            if not job or job["id"] in self.worker_ids():
                 break
             self.store.update(
                 job["id"], stage="download", status="inspecting", download_status="inspecting",
@@ -436,12 +438,17 @@ class QueueController(QObject):
             self.notification.emit("completion" if job["status"] == "completed" else "failure",
                                    job["title"], job["error"] or "Job completed")
 
+    def can_finish_run(self):
+        """Check for outstanding work both at completion and during the power countdown."""
+        # An idle caption service may stay warm without blocking completion.
+        return not (
+            self.shutting_down or self.maintenance or self.store.closed
+            or self.active or self.caption_id or self.model_workers or self.component_worker
+            or self.upload_workers or self.pending_uploads() or self.store.has_unfinished_jobs()
+        )
+
     def _check_completion(self):
-        if (not self.run_jobs or self.active or self.caption_id or self.model_workers or self.component_worker
-                or self.upload_workers or self.pending_uploads()
-                or self.shutting_down or self.maintenance):
-            return
-        if self.store.has_unfinished_jobs():
+        if not self.run_jobs or not self.can_finish_run():
             return
         outcomes = self.store.job_states(self.run_jobs)
         success = len(outcomes) == len(self.run_jobs) and all(
@@ -485,8 +492,14 @@ class QueueController(QObject):
         for identifier in identifiers:
             job = self.store.get(identifier)
             if job and job["held"] and job["status"] == "paused" and identifier not in self.worker_ids():
-                self.store.update(identifier, held=0, status=self.store.queued_status(job["stage"]), retry_at="",
-                                  **{self.store.stage_status_field(job["stage"]): "queued"})
+                # Releasing a hold must not bypass a pending retry's backoff.
+                stage = job["stage"]
+                self.store.update(
+                    identifier,
+                    held=0,
+                    status="retry_wait" if job["retry_at"] else self.store.queued_status(stage),
+                    **{self.store.stage_status_field(stage): "retry_wait" if job["retry_at"] else "queued"},
+                )
                 self.store.add_event(identifier, "resume", "Individual hold released; queue start/pause still applies")
         self.changed.emit()
         self.pump()
@@ -632,6 +645,7 @@ class QueueController(QObject):
         worker.ended.connect(self._component_ended)
         self.component_result = None
         self.component_worker = worker
+        self.changed.emit()
         if self.caption_worker:
             # An idle caption service can still hold DLLs and cached models open.
             self._release_idle_caption_worker()
@@ -763,6 +777,19 @@ class QueueController(QObject):
         if stamp:
             self.progress.emit(job_id, {**fields, "updated": stamp})
 
+    def _interrupted(self, job, error, *, cancelled=False):
+        fallback = "cancelled" if cancelled else "failed"
+        status = interrupted_status(job, "queued" if self.shutting_down else fallback)
+        stage = job["stage"]
+        self.store.update(
+            job["id"],
+            status=self.store.queued_status(stage) if status == "queued" else status,
+            error=error if status == "failed" else "",
+            speed=None,
+            eta=None,
+            **{self.store.stage_status_field(stage): status},
+        )
+
     def _event(self, job_id: str, event: dict):
         kind = event.get("type")
         if kind in {"progress", "caption_progress", "translation_progress"}:
@@ -855,21 +882,7 @@ class QueueController(QObject):
             paths = [path for track in self.store.tracks(job_id) for path in track.get("export_paths", [])]
             self.store.update(job_id, caption_paths=paths)
         elif kind in {"error", "cancelled"}:
-            status = (
-                "paused" if job["held"] else self.store.queued_status(stage)
-                if self.shutting_down
-                else ("paused" if job["held"] else "cancelled" if cancelling or kind == "cancelled" else "failed")
-            )
-            self.store.update(
-                job_id,
-                status=status,
-                error=event.get("message", ""),
-                speed=None,
-                eta=None,
-                **{stage_field: (
-                    "queued" if self.shutting_down and status != "paused" else status
-                )},
-            )
+            self._interrupted(job, event.get("message", ""), cancelled=kind == "cancelled")
         elif kind == "warning":
             self.store.add_event(job_id, "warning", event["message"])
             self.message.emit(event["message"])
@@ -895,20 +908,8 @@ class QueueController(QObject):
         worker = caption_worker or self.active.pop(job_id, None)
         job = self.store.get(job_id)
         if job and job["status"] in ACTIVE:
-            status = (
-                "paused" if job["held"] else self.store.queued_status(job["stage"])
-                if self.shutting_down
-                else ("paused" if job["held"] else "cancelled" if job["status"] == "cancelling" else "failed")
-            )
             error = worker.errors if worker else ""
-            self.store.update(
-                job_id,
-                status=status,
-                error=error or f"Worker stopped (code {code}). Retry to resume.",
-                speed=None,
-                eta=None,
-                **{self.store.stage_status_field(job["stage"]): "queued" if self.shutting_down and status != "paused" else status},
-            )
+            self._interrupted(job, error or f"Worker stopped (code {code}). Retry to resume.")
         if worker:
             worker.deleteLater()
         if job_id in self.removing:

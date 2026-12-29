@@ -9,7 +9,7 @@ from collections import Counter
 from dataclasses import replace
 
 from .caption_models import check_cancel, model_spec
-from .captions import WaitingForModel, atomic_text, validate_cues
+from .captions import WaitingForModel, atomic_json, validate_cues
 from .dependencies import find_binary
 from .processes import run_lines
 
@@ -46,12 +46,11 @@ def transcribe_segments(engine, source, work, root, settings, cancel, emit, dura
             raise ValueError("Transcription checkpoint segment boundaries are invalid.")
     if completed:
         emit({"type": "checkpoint_resume", "message": f"Resuming after {len(completed)}/{total} completed segments"})
+    work.mkdir(parents=True, exist_ok=True)
     for index in range(len(completed), total):
         check_cancel(cancel)
         start, end = index * SEGMENT_SECONDS, min(duration, (index + 1) * SEGMENT_SECONDS)
         clip = work / "segment.wav"
-        part_work = work / "segment"
-        part_work.mkdir(parents=True, exist_ok=True)
         binary = find_binary("ffmpeg")
         if not binary:
             raise ValueError("FFmpeg is required to prepare transcription segments.")
@@ -69,7 +68,8 @@ def transcribe_segments(engine, source, work, root, settings, cancel, emit, dura
 
         used = settings.caption_model
         try:
-            cues, language = engine._transcribe_segment(clip, part_work, root, settings, cancel, progress, end - start)
+            spec = model_spec(used, settings.model_revision)
+            cues, language = engine._transcribe_segment(clip, root, spec, settings, cancel, progress, end - start)
         except WaitingForModel:
             raise
         except (ValueError, RuntimeError, OSError) as exc:
@@ -86,7 +86,8 @@ def transcribe_segments(engine, source, work, root, settings, cancel, emit, dura
             emit({"type": "segment_fallback", "message":
                   f"{start:.3f}–{end:.3f}s: {settings.caption_model} failed: {exc}. Trying {used}."})
             try:
-                cues, language = engine._transcribe_segment(clip, part_work, root, fallback, cancel, progress, end - start)
+                spec = model_spec(used, fallback.model_revision)
+                cues, language = engine._transcribe_segment(clip, root, spec, fallback, cancel, progress, end - start)
             except WaitingForModel:
                 raise
             except (ValueError, RuntimeError, OSError) as fallback_error:
@@ -97,8 +98,8 @@ def transcribe_segments(engine, source, work, root, settings, cancel, emit, dura
                     if min(end - start, cue["end"]) > max(0, cue["start"])]
         validate_cues(absolute)
         completed.append({"start": start, "end": end, "cues": absolute, "language": language,
-                          "model": used, "revision": model_spec(used)["revision"]})
-        atomic_text(path, json.dumps(data, ensure_ascii=False, indent=2))
+                          "model": used, "revision": spec["revision"]})
+        atomic_json(path, data)
         emit({"type": "segment_checkpoint", "message": f"Saved segment {index + 1}/{total}: {start:.3f}–{end:.3f}s · {used}"})
         emit({"type": "caption_progress", "processed": end, "duration": duration,
               "progress": min(99, end / duration * 100), "preview": absolute[-1]["text"] if absolute else ""})

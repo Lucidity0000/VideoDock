@@ -35,7 +35,9 @@ class RowOrder:
         return self.store.preference("manual_order_" + self.key, False)
 
     def ordered(self, records, identity):
-        self.known = [self.encode(identity(record)) for record in records]
+        # Keep references to the original IDs. Encoding is needed only for a drag
+        # or a saved manual order, never for ordinary filtering and sorting.
+        self.known = [identity(record) for record in records]
         if not self.manual:
             return records
         order = self.store.preference("row_order_" + self.key, [])
@@ -44,9 +46,10 @@ class RowOrder:
 
     def reorder(self, identifiers, before):
         table = self.table
-        current = [self.encode(table.item(row, 0).data(self.Qt.ItemDataRole.UserRole)) for row in range(table.rowCount())]
+        model = table.model()
+        current = [self.encode(model.index(row, 0).data(self.Qt.ItemDataRole.UserRole)) for row in range(table.rowCount())]
         previous = self.store.preference("row_order_" + self.key, []) if self.manual else []
-        available = self.known or current
+        available = [self.encode(key) for key in self.known] if self.known else current
         available_keys, previous_keys = set(available), set(previous)
         full = [key for key in previous if key in available_keys] + [key for key in available if key not in previous_keys]
         if not self.manual:
@@ -63,12 +66,17 @@ class RowOrder:
         if not self.manual or not self.table.rowCount():
             return
         table, role = self.table, self.Qt.ItemDataRole.UserRole
-        current = [self.encode(table.item(row, 0).data(role)) for row in range(table.rowCount())]
+        model = table.model()
+        current = [self.encode(model.index(row, 0).data(role)) for row in range(table.rowCount())]
         order = self.store.preference("row_order_" + self.key, [])
         ranks = {key: index for index, key in enumerate(order)}
         indices = sorted(range(len(current)), key=lambda row: ranks.get(current[row], len(ranks)))
         if indices == list(range(len(current))):
             table.setSortingEnabled(False)
+            return
+        if hasattr(table.model(), "reorder_rows"):
+            table.setSortingEnabled(False)
+            table.model().reorder_rows(indices)
             return
         selected = {current[index.row()] for index in table.selectionModel().selectedRows()}
         current_key = current[table.currentRow()] if table.currentRow() >= 0 else None

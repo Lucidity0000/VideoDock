@@ -3,10 +3,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import Qt, QThreadPool, QUrl, Slot
+from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QButtonGroup,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -26,14 +27,105 @@ from PySide6.QtWidgets import (
 )
 
 from . import components, dependencies
-from .caption_models import catalog, is_ready, model_path, model_spec, storage_folder
+from .caption_models import is_ready, model_path, model_spec, storage_folder
 from .captions import validate_cues
 from .i18n import texts, tr
 from .icons import INK, LILAC, decorate, icon
 from .layouts import TableLayout, panel_store
-from .model_ui import model_state
+from .model_ui import ADVANCED, HardwareProbe, hardware_guidance, model_choices, model_state, purpose
 from .table_order import RowOrder
 from .widgets import EmptyStateTable
+
+
+def _label(text, name):
+    label = QLabel(text)
+    label.setTextFormat(Qt.TextFormat.PlainText)
+    label.setWordWrap(True)
+    label.setObjectName(name)
+    return label
+
+
+class ModelCard(QFrame):
+    """A family shares a heading. Each precision owns its files, progress and actions."""
+
+    def __init__(self, specs, library):
+        super().__init__()
+        self.setObjectName("card")
+        self.specs = specs
+        self.buttons = {}
+        self.packages = {}
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(5)
+        heading = QHBoxLayout()
+        name = specs[0].get("family", specs[0]["title"])
+        heading.addWidget(_label(name, "modelTitle"), 1)
+        layout.addLayout(heading)
+        choices = QButtonGroup(self) if len(specs) > 1 else None
+        mixed = any(s["id"] in ADVANCED for s in specs)
+        sizes = []
+        for spec in specs:
+            key = spec["id"]
+            package = QWidget()
+            self.packages[key] = package
+            body = QVBoxLayout(package)
+            body.setContentsMargins(0, 0, 0, 0)
+            body.setSpacing(5)
+            body.addWidget(_label(purpose(spec), "summary"))
+            metadata = [tr(spec["languages"]), spec["license"]]
+            if spec.get("format"):
+                metadata.extend((spec["format"], tr(spec["external_runtime"])))
+                if len(specs) == 1 or spec["precision"] == "q4_k_m":
+                    metadata.append(spec["precision"].upper())
+            details = _label(" · ".join(metadata), "metric")
+            details.setToolTip(tr("{0} @ {1}", spec["repository"], spec["revision"]))
+            details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            body.addWidget(details)
+            library.add_package_actions(spec, body)
+            layout.addWidget(package)
+            size = QLabel(f"{spec['bytes'] / 1024**3:,.2f} GiB")
+            size.setToolTip(tr("{0:,} bytes", spec["bytes"]))
+            size.setObjectName("keycap")
+            if choices is not None:
+                caption = "BF16" if spec["precision"] == "bf16" else tr("4-bit")
+                if mixed:
+                    caption += " · " + tr("Advanced" if key in ADVANCED else "Recommended")
+                button = QPushButton(caption)
+                button.setObjectName("precision")
+                button.setCheckable(True)
+                button.setAccessibleName(tr("Precision for {0} · {1}", name, caption))
+                choices.addButton(button)
+                self.buttons[key] = button
+                heading.addWidget(button)
+                button.toggled.connect(package.setVisible)
+                button.toggled.connect(size.setVisible)
+                package.hide()
+                size.hide()
+            sizes.append(size)
+        for size in sizes:
+            heading.addWidget(size)
+
+    def update_precision(self, installed, workers, reset):
+        if not self.buttons:
+            return
+        for spec in self.specs:
+            key = spec["id"]
+            button = self.buttons[key]
+            if key in workers:
+                button.setIcon(icon("downloads", LILAC))
+                state = tr("Downloading…")
+            elif key in installed:
+                button.setIcon(icon("check", LILAC))
+                state = tr("Installed")
+            else:
+                button.setIcon(QIcon())
+                state = tr("Not downloaded")
+            button.setToolTip(f"{purpose(spec)}\n{state} · {spec['bytes'] / 1024**3:,.2f} GiB")
+        if reset:
+            # Prefer an active download, then a local copy. Never change the user's
+            # choice in response to a background progress update.
+            key = min(self.buttons, key=lambda k: (k not in workers, k not in installed))
+            self.buttons[key].setChecked(True)
 
 
 class ModelLibrary(QWidget):
@@ -73,7 +165,13 @@ class ModelLibrary(QWidget):
         note.setObjectName("muted")
         layout.addWidget(note)
         self.tabs = QTabWidget()
-        groups = {}
+        self.controls = {}
+        self.cards = []
+        self.specs = {}
+        self.speech_groups = {}
+        self.model_root = None
+        self.hints = {}
+        self._probe = None
         for task, title in [
             ("speech", "Speech models"),
             ("translation", "Translation models"),
@@ -88,74 +186,93 @@ class ModelLibrary(QWidget):
             scroll.setWidget(body)
             glyph = {"speech": "captions", "translation": "translate", "alignment": "pulse"}[task]
             self.tabs.addTab(scroll, icon(glyph, LILAC, 16), tr(title))
-            groups[task] = rows
-        layout.addWidget(self.tabs)
-        self.controls = {}
-        for spec in catalog():
-            rows = groups[spec.get("task", "speech")]
-            card = QFrame()
-            card.setObjectName("card")
-            rows.addWidget(card)
-            rows = QVBoxLayout(card)
-            rows.setContentsMargins(16, 12, 16, 12)
-            rows.setSpacing(6)
-            identifier = spec["id"]
-            heading = QHBoxLayout()
-            title = QLabel(spec["title"])
-            title.setTextFormat(Qt.TextFormat.PlainText)
-            title.setWordWrap(True)
-            title.setObjectName("modelTitle")
-            heading.addWidget(title, 1)
-            size = QLabel(f"{spec['bytes'] / 1024**3:,.2f} GiB")
-            size.setToolTip(tr("{0:,} bytes", spec["bytes"]))
-            size.setObjectName("keycap")
-            heading.addWidget(size)
-            rows.addLayout(heading)
-            metadata = [tr(spec["languages"]), spec["license"]]
-            if spec.get("format"):
-                precision = "Full precision (BF16)" if spec["precision"] == "bf16" else "4-bit (Q4_K_M)"
-                metadata.extend((tr(precision), spec["format"], spec["external_runtime"]))
-            details = QLabel(" · ".join(metadata) + "\n" + tr(spec["guidance"]))
-            details.setTextFormat(Qt.TextFormat.PlainText)
-            details.setObjectName("muted")
-            details.setToolTip(tr('{0} @ {1}', spec['repository'], spec['revision']))
-            details.setWordWrap(True)
-            details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            rows.addWidget(details)
-            state = QLabel()
-            state.setObjectName("modelStatus")
-            state.setTextFormat(Qt.TextFormat.PlainText)
-            state.setWordWrap(True)
-            bar = QProgressBar()
-            rows.addWidget(bar)
-            actions = QHBoxLayout()
-            actions.addWidget(state, 1)
-            download = decorate(QPushButton(tr("Download")), "downloads", INK)
-            download.setObjectName("primary")
-            download.clicked.connect(lambda _, key=identifier: controller.start_model_download(key))
-            repair = QPushButton(tr("Repair / retry"))
-            repair.clicked.connect(lambda _, key=identifier: controller.start_model_download(key))
-            cancel = QPushButton(tr("Cancel download"))
-            cancel.clicked.connect(lambda _, key=identifier: controller.cancel_model_download(key))
-            use = decorate(QPushButton(tr("Use")), "check", INK)
-            use.setObjectName("primary")
-            if spec.get("download_only", False):
-                use.setToolTip(tr("This package can be downloaded, but its inference runtime is not bundled."))
-            use.clicked.connect(lambda _, key=identifier: self.select_model(key))
-            open_folder = decorate(QPushButton(tr("Open folder")), "folder")
-            open_folder.clicked.connect(lambda _, key=identifier: self.open_folder(key))
-            remove = QPushButton(tr("Remove"))
-            remove.clicked.connect(lambda _, key=identifier: self.remove(key))
-            for control in (remove, repair, open_folder, cancel, download, use):
-                actions.addWidget(control)
-            rows.addLayout(actions)
-            self.controls[identifier] = (state, bar, download, repair, cancel, use, remove, open_folder)
-        for rows in groups.values():
+            if task != "alignment":
+                header = QHBoxLayout()
+                if task == "speech":
+                    categories = QButtonGroup(self)
+                    self.recommended = QPushButton(tr("Recommended"))
+                    self.advanced = QPushButton(tr("Advanced"))
+                    for button in (self.recommended, self.advanced):
+                        button.setCheckable(True)
+                        categories.addButton(button)
+                        header.addWidget(button)
+                hint = _label(tr("Checking hardware…"), "muted")
+                hint.setToolTip(tr("Suggestions use total memory. Available memory and engine support may vary."))
+                header.addWidget(hint, 1)
+                if task == "speech":
+                    advanced_hint = _label(tr("Choose a smaller CPU model, English-only speech or a larger ARK model."), "muted")
+                    header.addWidget(advanced_hint, 1)
+                    self.advanced.toggled.connect(hint.setHidden)
+                    self.advanced.toggled.connect(advanced_hint.setVisible)
+                    advanced_hint.hide()
+                self.hints[task] = hint
+                rows.addLayout(header)
+            families = {}
+            for spec in model_choices(task):
+                self.specs[spec["id"]] = spec
+                families.setdefault(spec.get("family", spec["id"]), []).append(spec)
+            for specs in families.values():
+                card = ModelCard(specs, self)
+                self.cards.append(card)
+                rows.addWidget(card)
+                if task == "speech":
+                    category = self.advanced if specs[0]["id"] in ADVANCED else self.recommended
+                    self.speech_groups.setdefault(category, set()).update(spec["id"] for spec in specs)
+                    category.toggled.connect(card.setVisible)
+                    card.hide()
             rows.addStretch()
+        self.recommended.setChecked(True)
+        layout.addWidget(self.tabs)
         controller.models_changed.connect(self.refresh)
         controller.changed.connect(self._check_usage)
         self.ready = True
         self.refresh()
+        if self.isVisible():
+            self._check_hardware()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._check_hardware()
+
+    def _check_hardware(self):
+        if self.ready and self._probe is None:
+            self._probe = HardwareProbe()
+            self._probe.finished.connect(self._show_guidance)
+            QThreadPool.globalInstance().start(self._probe.run)
+
+    @Slot(dict)
+    def _show_guidance(self, snapshot):
+        speech, translation = hardware_guidance(snapshot)
+        self.hints["speech"].setText(speech)
+        self.hints["translation"].setText(translation)
+
+    def add_package_actions(self, spec, rows):
+        controller, identifier = self.controller, spec["id"]
+        state = _label("", "modelStatus")
+        bar = QProgressBar()
+        rows.addWidget(bar)
+        actions = QHBoxLayout()
+        actions.addWidget(state, 1)
+        download = decorate(QPushButton(tr("Download")), "downloads", INK)
+        download.setObjectName("primary")
+        download.clicked.connect(lambda _, key=identifier: controller.start_model_download(key))
+        repair = QPushButton(tr("Repair / retry"))
+        repair.clicked.connect(lambda _, key=identifier: controller.start_model_download(key))
+        cancel = QPushButton(tr("Cancel download"))
+        cancel.clicked.connect(lambda _, key=identifier: controller.cancel_model_download(key))
+        use = decorate(QPushButton(tr("Use")), "check", INK)
+        use.setObjectName("primary")
+        if spec.get("download_only", False):
+            use.setToolTip(tr("This package can be downloaded, but its inference runtime is not bundled."))
+        use.clicked.connect(lambda _, key=identifier: self.select_model(key))
+        open_folder = decorate(QPushButton(tr("Open folder")), "folder")
+        open_folder.clicked.connect(lambda _, key=identifier: self.open_folder(key))
+        remove = QPushButton(tr("Remove"))
+        remove.clicked.connect(lambda _, key=identifier: self.remove(key))
+        for control in (remove, repair, open_folder, cancel, download, use):
+            actions.addWidget(control)
+        rows.addLayout(actions)
+        self.controls[identifier] = (state, bar, download, repair, cancel, use, remove, open_folder)
 
     def open_components(self):
         from .component_ui import ComponentDialog
@@ -175,10 +292,12 @@ class ModelLibrary(QWidget):
         managed = components.managed()
         available = managed or dependencies.local_models_available()
         active = components.installed() if managed else ()
-        for spec in catalog():
-            key = spec["id"]
+        installed_keys = set()
+        for key, spec in self.specs.items():
             state, bar, download, repair, cancel, use, remove, open_folder = self.controls[key]
             installed = is_ready(root, spec)
+            if installed:
+                installed_keys.add(key)
             busy = key in self.controller.model_workers
             missing = components.missing(spec, active=active) if managed else ""
             in_use = key in in_use_models
@@ -221,6 +340,13 @@ class ModelLibrary(QWidget):
             open_folder.setVisible(installed and not busy)
             remove.setVisible(has_files and not busy)
             use.setVisible(ready)
+        workers = self.controller.model_workers
+        for card in self.cards:
+            card.update_precision(installed_keys, workers, root != self.model_root)
+        self.model_root = root
+        for button, keys in self.speech_groups.items():
+            busy = not keys.isdisjoint(workers)
+            button.setIcon(icon("downloads", LILAC) if busy else QIcon())
 
     def select_model(self, key):
         if components.issue(key) or not is_ready(storage_folder(self.store), model_spec(key)):

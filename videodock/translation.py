@@ -13,12 +13,17 @@ from .languages import chinese_text, model_language
 def gpu_library_error():
     if os.name == "nt":
         import ctypes
-        import ctypes.util
 
-        try:
-            ctypes.WinDLL(ctypes.util.find_library("cublas64_12") or "cublas64_12.dll")
-        except OSError as exc:
-            return str(exc)
+        from .cuda_runtime import cublas12_candidates
+
+        error = "Missing cublas64_12.dll."
+        for library in cublas12_candidates():
+            try:
+                ctypes.WinDLL(library)
+                return ""
+            except OSError as exc:
+                error = str(exc)
+        return error
     return ""
 
 
@@ -168,15 +173,16 @@ class TranslationEngine:
     ):
         from .captions import wrap_text
 
-        prior = {cue["id"]: cue for cue in previous}
+        prior = {} if regenerate else {cue["id"]: cue for cue in previous if cue.get("manual")}
         output = []
         for offset in range(0, len(cues), 8):
             check_cancel(cancel)
+            cache_changed = False
             for cue in cues[offset : offset + 8]:
                 src = cue.get("language") or source
                 model_language(src)
                 old = prior.get(cue["id"])
-                if old and old.get("manual") and not regenerate:
+                if old:
                     output.append({**old, "start": cue["start"], "end": cue["end"]})
                     continue
                 key = cache_key(cue["text"], src, target, spec["revision"],
@@ -212,6 +218,7 @@ class TranslationEngine:
                                 parts.extend(self.texts(chunks[start : start + 8], src, target, cancel))
                         text = " ".join(parts)
                     cache[key] = text
+                    cache_changed = True
                 output.append(
                     {
                         **cue,
@@ -220,7 +227,8 @@ class TranslationEngine:
                         "manual": False,
                     }
                 )
-            save_cache()
+            if cache_changed:
+                save_cache()
             emit(
                 {
                     "type": "translation_progress",

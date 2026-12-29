@@ -9,40 +9,51 @@ class DownloadIndex:
     """Group matches once per snapshot and stat only files referenced by this preview."""
 
     def __init__(self, jobs):
-        self.sources = {}
+        # Keep one provisional state per video, not a copy of every job. An
+        # active match wins even over an existing file from an earlier attempt.
         self.states = {}
+        self.outputs = {}
         for job in jobs:
-            if not job["removed"]:
-                self.sources.setdefault(canonical_url(job["url"]), []).append((job["status"], job["output"]))
+            if job["removed"]:
+                continue
+            key = canonical_url(job["url"])
+            if self.states.get(key) == "In queue":
+                continue
+            status = job["status"]
+            if status in ACTIVE or status in PENDING:
+                self.states[key] = "In queue"
+                self.outputs.pop(key, None)
+                continue
+            if status in {"completed", "partial"}:
+                self.states[key] = "Missing file"
+            else:
+                self.states.setdefault(key, "Previous attempt")
+            if job["output"]:
+                self.outputs.setdefault(key, []).append(job["output"])
 
     def state(self, identity):
-        if identity not in self.states:
-            matches = self.sources.get(identity, ())
-            if not matches:
-                return "New"
-            if any(status in ACTIVE or status in PENDING for status, _ in matches):
-                result = "In queue"
-            elif any(output and Path(output).is_file() for _, output in matches):
-                result = "Downloaded"
-            elif any(status in {"completed", "partial"} for status, _ in matches):
-                result = "Missing file"
-            else:
-                result = "Previous attempt"
-            self.states[identity] = result
-        return self.states[identity]
+        paths = self.outputs.pop(identity, None)
+        if paths and any(Path(path).is_file() for path in paths):
+            self.states[identity] = "Downloaded"
+        return self.states.get(identity, "New")
 
 
 def existing_downloads(jobs):
     index = DownloadIndex(jobs)
-    return {key: index.state(key) for key in index.sources}
+    return {key: index.state(key) for key in index.states}
 
 
-def matches_preview(item, query, state, selected):
-    words = query.get("text", "").casefold().split()
-    if words:
-        text = " ".join(str(item.get(key) or "") for key in ("title", "url", "uploader", "playlist")).casefold()
-        if not all(word in text for word in words):
-            return False
-    return ((not query.get("playlist") or query["playlist"] == (item.get("playlist_key") or item.get("playlist")))
-            and (not query.get("state") or query["state"] == (state or "New"))
-            and (not query.get("checked") or selected))
+def matches_preview(item, query, state, selected, words=None):
+    if query.get("checked") and not selected:
+        return False
+    if query.get("state") and query["state"] != (state or "New"):
+        return False
+    if query.get("playlist") and query["playlist"] != (item.get("playlist_key") or item.get("playlist")):
+        return False
+    if words is None:
+        words = query.get("text", "").casefold().split()
+    if not words:
+        return True
+    text = (f"{item.get('title') or ''} {item.get('url') or ''} "
+            f"{item.get('uploader') or ''} {item.get('playlist') or ''}").casefold()
+    return all(word in text for word in words)

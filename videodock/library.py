@@ -13,9 +13,11 @@ def library_records(store, jobs=None):
             records.append({**job, "record_key": "job:" + job["id"], "collection": "Saved media", "job_id": job["id"]})
     for saved in store.saved_lists(include_items=True):
         for item in saved["items"]:
-            records.append({**item, "record_key": "list:" + item["id"], "list_id": saved["id"],
-                            "collection": saved["name"], "created": saved["created"], "updated": saved["updated"],
-                            "settings": {}, "status": "saved", "tracks": []})
+            # The store returns fresh dicts. Enrich them in place while the
+            # result list still holds the entire saved-list collection.
+            item.update(record_key="list:" + item["id"], list_id=saved["id"], collection=saved["name"],
+                        created=saved["created"], updated=saved["updated"], settings={}, status="saved", tracks=[])
+            records.append(item)
     return records
 
 

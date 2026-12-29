@@ -2,14 +2,13 @@
 
 import argparse
 import os
-import shutil
 import sys
 import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools.download_pinned_asset import download  # noqa: E402
+from tools.download_pinned_asset import BLOCK, checked_path, cleanup_parts, download  # noqa: E402
 from videodock.caption_models import (  # noqa: E402
     download_model,
     is_ready,
@@ -25,40 +24,40 @@ def main():
     parser.add_argument("model")
     args = parser.parse_args()
     spec = model_spec(args.model)
-    root = ROOT / ".test-artifacts/model-resources/source/models"
-    if is_ready(root, spec):
-        verify_model(root, spec, threading.Event())
-        print("Verified cached model:", spec["id"], flush=True)
-        return
-    stage = root / ".staging" / spec["id"] / spec["revision"]
-    stage.mkdir(parents=True, exist_ok=True)
+    root = checked_path(ROOT / ".test-artifacts/model-resources/source/models")
     cancel = threading.Event()
     with model_lock(root, spec):
+        if is_ready(root, spec):
+            ready = verify_model(root, spec, cancel)
+            for entry in spec["files"]:
+                cleanup_parts(ready / entry["name"], entry["size"])
+            print("Verified cached model:", spec["id"], flush=True)
+            return
+        stage = checked_path(root / ".staging" / spec["id"] / spec["revision"])
+        stage.mkdir(parents=True, exist_ok=True)
         for entry in spec["files"]:
             target = stage / entry["name"]
             if verify_file(target, entry, cancel):
+                cleanup_parts(target, entry["size"])
                 continue
-            partial = target.with_name(target.name + ".part")
+            checked_path(target)
+            partial = checked_path(target.with_name(target.name + ".part"))
             if partial.is_file() and partial.stat().st_size < entry["size"]:
-                parts = target.with_name(target.name + ".parts")
+                parts = checked_path(target.with_name(target.name + ".parts"))
                 parts.mkdir(exist_ok=True)
                 with partial.open("rb") as source:
-                    for index in range(partial.stat().st_size // (4 * 1024**2)):
-                        seed = parts / str(index)
-                        data = source.read(4 * 1024**2)
+                    for index in range(partial.stat().st_size // BLOCK):
+                        seed = checked_path(parts / str(index))
+                        data = source.read(BLOCK)
                         if not seed.is_file():
                             seed.write_bytes(data)
             elif verify_file(partial, entry, cancel):
                 os.replace(partial, target)
+                cleanup_parts(target, entry["size"])
                 continue
             url = f"https://huggingface.co/{spec['repository']}/resolve/{spec['revision']}/{entry['name']}"
             download(url, entry["size"], entry["sha256"], target, workers=16)
             partial.unlink(missing_ok=True)
-            parts = target.with_name(target.name + ".parts").resolve()
-            if not parts.is_relative_to(stage.resolve()):
-                raise ValueError("Invalid test staging directory")
-            if parts.is_dir():
-                shutil.rmtree(parts)
     # The production downloader performs the final complete-package verification/publication.
     download_model(root, spec["id"], cancel, print)
 

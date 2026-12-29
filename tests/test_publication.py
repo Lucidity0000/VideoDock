@@ -1,5 +1,6 @@
 """Check the source bundle without using Git, network access or user data."""
 
+import ast
 import hashlib
 import json
 import re
@@ -9,6 +10,24 @@ import zipfile
 import pytest
 
 from tools import prepare_source_publication as publication
+from tools.build_portable import WORKER_MODULES
+
+
+def test_snapshot_includes_optional_cuda_launcher():
+    launcher = publication.ROOT / "tools/llama_system_cuda.c"
+    assert launcher.is_file() and launcher in publication.source_files()
+
+
+def test_portable_worker_includes_its_local_imports():
+    package = publication.ROOT / "videodock"
+    for module in WORKER_MODULES:
+        tree = ast.parse((package / f"{module}.py").read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.level == 1:
+                names = [node.module] if node.module else [alias.name for alias in node.names]
+                for name in names:
+                    if (package / f"{name}.py").is_file():
+                        assert name in WORKER_MODULES, f"{module} imports unpackaged worker module {name}"
 
 
 def test_documentation_links_resolve_in_snapshot():

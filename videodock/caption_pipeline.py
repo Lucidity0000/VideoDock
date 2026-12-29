@@ -9,7 +9,15 @@ from pathlib import Path
 
 from . import components
 from .caption_models import check_cancel, is_ready, model_lock, model_spec
-from .captions import WaitingForModel, atomic_text, reserve_sidecar, subtitle_text, validate_cues
+from .captions import (
+    WaitingForModel,
+    atomic_json,
+    atomic_text,
+    reserve_sidecar,
+    sidecar_cues_path,
+    subtitle_blocks,
+    validate_cues,
+)
 from .languages import chinese_text, model_language, source_tag
 from .media import MIN_FREE, check_destination, probe, process_media, publish
 from .models import DownloadSettings, safe_component
@@ -23,18 +31,13 @@ def read_json(path, default):
 
 
 def checkpoint(folder, tracks, language, provenance):
-    atomic_text(
-        folder / "manifest.json",
-        json.dumps(
-            {"tracks": tracks, "language": language, "provenance": provenance}, ensure_ascii=False, indent=2
-        ),
-    )
+    atomic_json(folder / "manifest.json", {"tracks": tracks, "language": language, "provenance": provenance})
 
 
 def save_track(folder, track, cues, emit):
     path = folder / (safe_component(track["language"]) + ".json")
     validate_cues(cues)
-    atomic_text(path, json.dumps(cues, ensure_ascii=False, indent=2))
+    atomic_json(path, cues)
     track["cues_path"] = str(path)
     emit({"type": "caption_track", "track": track})
 
@@ -42,16 +45,46 @@ def save_track(folder, track, cues, emit):
 def export_sidecar(source, destination, settings, track, cues, emit):
     if not any(Path(path).is_file() for path in track.get("export_paths", [])):
         sidecar = reserve_sidecar(source, destination, track["language"], settings.caption_format)
+        cues_path = sidecar_cues_path(sidecar)
         try:
-            atomic_text(sidecar, subtitle_text(cues, settings.caption_format))
-            atomic_text(
-                sidecar.with_name(sidecar.name + ".cues.json"), json.dumps(cues, ensure_ascii=False, indent=2)
-            )
+            atomic_text(sidecar, subtitle_blocks(cues, settings.caption_format))
+            atomic_json(cues_path, cues)
         except BaseException:
             sidecar.unlink(missing_ok=True)
+            cues_path.unlink(missing_ok=True)
             raise
         track["export_paths"] = [str(sidecar)]
     emit({"type": "caption_track", "track": track})
+
+
+def source_covers(language, cues):
+    return all(not cue.get("language") or cue["language"] == language for cue in cues)
+
+
+def translation_outcome(settings, tracks, default="complete", *, source_cues=()):
+    """A selective retry or edit must still report all outstanding targets."""
+    if not settings.translate:
+        return "", ""
+    targets = {t["language"]: t for t in tracks if t["role"] == "target"}
+    covered = {t["language"] for t in tracks if t["role"] == "source" and t["status"] == "complete"
+               and source_covers(t["language"], source_cues)}
+    errors = []
+    stale = False
+    for language in settings.target_languages:
+        if language in covered:
+            continue
+        track = targets.get(language)
+        if not track or track["status"] not in {"complete", "stale", "failed"}:
+            errors.append(f"{language}: Translation incomplete.")
+        elif track["status"] == "failed":
+            errors.append(f"{language}: {track['error']}")
+        elif track["status"] == "stale":
+            stale = True
+    if errors:
+        return "partial", "\n".join(errors)
+    if stale:
+        return "stale", ""
+    return default, ""
 
 
 def require_runtime(model_id, settings):
@@ -115,16 +148,18 @@ def generate(engine, job, root, cancel, emit):
                 cues = align(engine, getattr(engine, "alignment_segments", None) or cues, audio, root,
                              settings, align_language, cancel, emit, duration)
                 provenance += " · Forced alignment " + model_spec(settings.alignment_model)["revision"]
-            cues = [{**cue, "id": cue.get("id", f"cue-{index:06d}")} for index, cue in enumerate(cues, 1)]
+            for index, cue in enumerate(cues, 1):
+                cue.setdefault("id", f"cue-{index:06d}")
             language = source_tag(language)
             checkpoint(folder, tracks, language, provenance)
-            atomic_text(source_file, json.dumps(cues, ensure_ascii=False, indent=2))
+            atomic_json(source_file, cues)
         if settings.translation_source_language != "auto":
             language = source_tag(settings.translation_source_language)
         if model_language_safe(language) == "zh" and settings.chinese_script != "original":
             language = settings.chinese_script
-            cues = [{**cue, "text": chinese_text(cue["text"], language)} for cue in cues]
-            atomic_text(source_file, json.dumps(cues, ensure_ascii=False, indent=2))
+            for cue in cues:
+                cue["text"] = chinese_text(cue["text"], language)
+            atomic_json(source_file, cues)
             provenance += " · OpenCC " + language
         validate_cues(cues)
         original = next((track for track in tracks if track["role"] == "source"), None)
@@ -157,7 +192,6 @@ def generate(engine, job, root, cancel, emit):
             engine.release_speech()
             emit({"type": "translation_ready", "cues_path": str(source_file), "caption_language_result": language})
             return
-        errors = []
         if settings.translate:
             spec = model_spec(settings.translation_model, settings.translation_revision)
             cache_path = folder / "translation-cache.json"
@@ -169,9 +203,7 @@ def generate(engine, job, root, cancel, emit):
                 check_cancel(cancel)
                 if job.get("retry_languages") and target not in job["retry_languages"]:
                     continue
-                if target == language and all(
-                    not cue.get("language") or cue["language"] == language for cue in cues
-                ):
+                if target == language and source_covers(language, cues):
                     continue
                 track = next((t for t in tracks if t["language"] == target and t["role"] == "target"), None)
                 if track is None:
@@ -219,7 +251,7 @@ def generate(engine, job, root, cancel, emit):
                             cancel,
                             emit,
                             cache,
-                            lambda: atomic_text(cache_path, json.dumps(cache, ensure_ascii=False)),
+                            lambda: atomic_json(cache_path, cache, indent=None),
                             previous,
                             regenerate,
                         )
@@ -232,16 +264,8 @@ def generate(engine, job, root, cancel, emit):
                     raise
                 except (ValueError, RuntimeError, OSError) as exc:
                     track.update(status="failed", error=str(exc))
-                    errors.append(f"{target}: {exc}")
                     emit({"type": "caption_track", "track": track})
                 checkpoint(folder, tracks, language, provenance)
-        for target in settings.target_languages:
-            failed = next(
-                (track for track in tracks if track["language"] == target and track["status"] == "failed"),
-                None,
-            )
-            if failed and f"{target}: {failed['error']}" not in errors:
-                errors.append(f"{target}: {failed['error']}")
         if settings.bilingual_language:
             target = next(
                 (
@@ -276,6 +300,7 @@ def generate(engine, job, root, cancel, emit):
         check_cancel(cancel)
         output, paths = export_video(source, work, destination, settings, tracks, info, job, cancel, emit)
         checkpoint(folder, tracks, language, provenance)
+        translation_status, error = translation_outcome(settings, tracks, source_cues=cues)
         emit(
             {
                 "type": "completed",
@@ -285,12 +310,15 @@ def generate(engine, job, root, cancel, emit):
                 "cues_path": str(source_file),
                 "caption_language_result": language,
                 "caption_status": "complete",
-                "translation_status": ("partial" if errors else "complete") if settings.translate else "",
+                "translation_status": translation_status,
                 "tracks": tracks,
-                "error": "\n".join(errors),
+                "error": error,
             }
         )
     finally:
+        # The caption service can stay alive across many recordings. Never
+        # retain a completed or failed recording's alignment inputs.
+        engine.alignment_segments = []
         shutil.rmtree(work, ignore_errors=True)
 
 
@@ -422,24 +450,21 @@ def reexport_tracks(job, edits, cancel, emit):
         cues = edits[track["language"]]
         validate_cues(cues)
         previous = read_json(Path(track["cues_path"]), [])
-        changed = [
-            index
-            for index, cue in enumerate(cues)
-            if index >= len(previous)
-            or any(
+        changed = len(cues) != len(previous)
+        for index, cue in enumerate(cues):
+            edited = index >= len(previous) or any(
                 cue.get(field) != previous[index].get(field) for field in ("start", "end", "text", "language")
             )
-        ]
-        for index, cue in enumerate(cues):
+            changed |= edited
             cue.setdefault(
                 "id",
                 previous[index].get("id", f"cue-{index + 1:06d}")
                 if index < len(previous)
                 else f"cue-{index + 1:06d}",
             )
-            if track["role"] == "target" and index in changed:
+            if track["role"] == "target" and edited:
                 cue["manual"] = True
-        source_changed |= track["role"] == "source" and bool(changed)
+        source_changed |= track["role"] == "source" and changed
         if changed:
             check_cancel(cancel)
             # Editable state is durable; old exported sidecars/media remain immutable.
@@ -447,15 +472,14 @@ def reexport_tracks(job, edits, cancel, emit):
             track["export_paths"] = []
             export_sidecar(source, Path(job["destination"]), settings, track, cues, emit)
     source_cues = read_json(Path(original["cues_path"]), [])
-    source_cues = [
-        {**cue, "id": cue.get("id", f"cue-{index:06d}")} for index, cue in enumerate(source_cues, 1)
-    ]
+    for index, cue in enumerate(source_cues, 1):
+        cue.setdefault("id", f"cue-{index:06d}")
     canonical_source = folder / "source.json"
-    atomic_text(canonical_source, json.dumps(source_cues, ensure_ascii=False, indent=2))
+    atomic_json(canonical_source, source_cues)
     original["cues_path"] = str(canonical_source)
     if source_changed:
         for track in tracks:
-            if track["role"] != "source":
+            if track["role"] != "source" and track["status"] == "complete":
                 track["status"] = "stale"
                 track["error"] = "Source edited. Regenerate this language; manual target edits are preserved."
                 emit({"type": "caption_track", "track": track})
@@ -491,6 +515,9 @@ def reexport_tracks(job, edits, cancel, emit):
         )
         language = original["language"]
         checkpoint(folder, tracks, language, original.get("provenance", ""))
+        translation_status, error = translation_outcome(
+            settings, tracks, job.get("translation_status", ""), source_cues=source_cues
+        )
         emit(
             {
                 "type": "completed",
@@ -499,7 +526,8 @@ def reexport_tracks(job, edits, cancel, emit):
                 "cues_path": original["cues_path"],
                 "tracks": tracks,
                 "caption_status": "complete",
-                "translation_status": "stale" if source_changed and settings.translate else job.get("translation_status", ""),
+                "translation_status": translation_status,
+                "error": error,
             }
         )
     finally:

@@ -19,6 +19,7 @@ ROOT_FILES = (
     "requirements-inference.lock.txt", "run_videodock.py", "run_videodock_cli.py",
     "setup.ps1", "start.ps1", "docs/guide.md", "docs/captions.md", "docs/development.md", "docs/downloads.png",
     "docs/components.png", "packaging/dependencies.lock.json", "packaging/inference-runtime.lock.json",
+    "tools/llama_system_cuda.c",
     "videodock/model_catalog.json", "videodock/component_catalog.json", "videodock/locales/zh-Hant.json",
 )
 # JSON is explicit above. A settings backup or OAuth client can have any filename.

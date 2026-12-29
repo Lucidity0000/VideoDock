@@ -20,6 +20,7 @@ from .models import (
     safe_component,
     validate_url,
 )
+from .queue_policy import interrupted_status
 
 
 def now() -> str:
@@ -204,13 +205,20 @@ class Store:
         with self.lock, self.db:
             keys = ",".join("?" for _ in ACTIVE)
             jobs = self.db.execute(
-                f"SELECT id,stage,media_path,held FROM jobs WHERE status IN ({keys})", tuple(ACTIVE)
+                f"SELECT id,stage,status,media_path,held,removed FROM jobs WHERE status IN ({keys})", tuple(ACTIVE)
             ).fetchall()
             for job in jobs:
-                stage = job["stage"] if job["stage"] != "download" else "caption" if job["media_path"] else "download"
-                self.update(job["id"], stage=stage, status="paused" if job["held"] else self.queued_status(stage),
-                            **{self.stage_status_field(stage): "paused" if job["held"] else "queued"}, speed=None, eta=None,
-                            error="Interrupted on last run. Ready to resume; partial files are preserved.")
+                stage = job["stage"]
+                if stage == "download" and job["media_path"]:
+                    stage = "caption"
+                status = interrupted_status(job, "queued")
+                self.update(
+                    job["id"], stage=stage, speed=None, eta=None,
+                    status=self.queued_status(stage) if status == "queued" else status,
+                    **{self.stage_status_field(stage): status},
+                    error="Interrupted on last run. Ready to resume; partial files are preserved."
+                    if status == "queued" else "",
+                )
             return len(jobs)
 
     @staticmethod
@@ -506,6 +514,15 @@ class Store:
                 "AND j.status='completed' AND j.removed=0 LIMIT 1"
             ).fetchone() is not None
 
+    def protected_upload_ids(self):
+        """Keep active transfers and completed jobs still eligible for upload."""
+        with self.lock:
+            return {row[0] for row in self.db.execute(
+                "SELECT u.job_id FROM drive_uploads u JOIN jobs j ON j.id=u.job_id "
+                "WHERE u.state='uploading' OR "
+                "(u.state IN ('waiting','pending') AND j.status='completed' AND j.removed=0)"
+            )}
+
     def next_upload(self, exclude=()):
         with self.lock:
             excluded = set(exclude)
@@ -538,9 +555,9 @@ class Store:
                             (now(),))
 
     def preview_sources(self):
-        """Return only the fields used to match playlist entries against retained downloads."""
+        """Stream the four matching fields into the preview index, without a second row list."""
         with self.lock:
-            return self.db.execute("SELECT url,status,output,removed FROM jobs WHERE removed=0").fetchall()
+            yield from self.db.execute("SELECT url,status,output,removed FROM jobs WHERE removed=0")
 
     def job_states(self, identifiers):
         """Read compact state for a CLI run or a selection, even above SQLite's variable limit."""
@@ -577,6 +594,53 @@ class Store:
             profiles = {} if share_profiles else None
             return [self._decode(row, tracks.get(row["id"], []), profiles)
                     for row in self.db.execute("SELECT * FROM jobs j" + where + " ORDER BY queue_order,sequence")]
+
+    @property
+    def desktop_revision(self):
+        """Detect writes on this connection and commits by other connections."""
+        with self.lock:
+            return self.db.total_changes, self.db.execute("PRAGMA data_version").fetchone()[0]
+
+    def desktop_jobs(self, scope="all"):
+        """Read display and filter fields. Actions fetch the complete job by ID."""
+        where = {
+            "all": "",
+            "queue": " WHERE j.removed=0 AND j.status NOT IN ('completed','partial')",
+            "history": " WHERE j.status IN ('completed','partial','failed','cancelled')",
+            "library": " WHERE j.status IN ('completed','partial') AND (j.output!='' OR j.media_path!='')",
+        }[scope]
+        with self.lock:
+            tracks = {}
+            for key, language in self.db.execute(
+                "SELECT t.job_id,t.language FROM caption_tracks t JOIN jobs j ON j.id=t.job_id" + where
+            ):
+                tracks.setdefault(key, []).append({"language": language})
+            cursor = self.db.execute(
+                """SELECT id,sequence,url,title,settings,destination,stage,status,download_status,
+                          caption_status,translation_status,held,removed,progress,speed,eta,error,
+                          output,media_path,processed_duration,caption_preview,caption_language_result,
+                          retry_count,retry_at,created,updated,uploader,notes,upload_date
+                   FROM jobs j""" + where + " ORDER BY queue_order,sequence"
+            )
+            cursor.row_factory = None
+            fields = tuple(column[0] for column in cursor.description)
+            profiles, common = {}, {}
+            jobs = []
+            for row in cursor:
+                job = dict(zip(fields, row, strict=True))
+                profile = job["settings"]
+                if profile not in profiles:
+                    profiles[profile] = json.loads(profile)
+                job["settings"] = profiles[profile]
+                job["tracks"] = tracks.get(job["id"], ())
+                for field in ("stage", "status", "download_status", "caption_status",
+                              "translation_status", "destination"):
+                    value = job[field]
+                    job[field] = common.setdefault(value, value)
+                if job["created"] == job["updated"]:
+                    job["updated"] = job["created"]
+                jobs.append(job)
+            return jobs
 
     def completed_count(self):
         with self.lock:
@@ -749,9 +813,12 @@ class Store:
                 if not job or job["status"] != "cancelled" or identifier in exclude:
                     skipped += 1
                     continue
-                # A newer equivalent pending job must not run alongside a restored record.
-                if any(other["id"] != identifier and not other["removed"] and other["status"] in ACTIVE | PENDING
-                       and other["duplicate_key"] == job["duplicate_key"] for other in self.jobs()):
+                # Use the duplicate-key index. Earlier restores in this batch
+                # are already pending and must count as matches too.
+                matches = self.db.execute(
+                    "SELECT status FROM jobs WHERE duplicate_key=? AND removed=0", (job["duplicate_key"],)
+                )
+                if any(row["status"] in ACTIVE | PENDING for row in matches):
                     skipped += 1
                     continue
                 if job["media_path"] and not Path(job["media_path"]).is_file():
@@ -965,9 +1032,9 @@ class Store:
     def clear_history(self, job_ids=None, *, cancelled_only=False, exclude=()):
         """Remove terminal records and track metadata; never touch saved or partial files."""
         selected = set(job_ids) if job_ids is not None else None
-        excluded = set(exclude) | {u["job_id"] for u in self.uploads() if u["state"] == "uploading"}
         with self.lock, self.db:
-            identifiers = [job["id"] for job in self.jobs()
+            excluded = set(exclude) | self.protected_upload_ids()
+            identifiers = [job["id"] for job in self.db.execute("SELECT id,status FROM jobs")
                            if job["status"] in TERMINAL and job["id"] not in excluded
                            and (selected is None or job["id"] in selected)
                            and (not cancelled_only or job["status"] == "cancelled")]
