@@ -162,7 +162,7 @@ def download_model(root: Path, model_id: str, cancel: threading.Event, emit):
                 url = (
                     f"https://huggingface.co/{spec['repository']}/resolve/{spec['revision']}/{entry['name']}"
                 )
-                headers = {"User-Agent": f"VideoDock/{__version__}", "Accept-Encoding": "identity"}
+                headers = {"User-Agent": f"Zido/{__version__}", "Accept-Encoding": "identity"}
                 if offset:
                     headers["Range"] = f"bytes={offset}-"
                 with urlopen(Request(url, headers=headers), timeout=20) as response:

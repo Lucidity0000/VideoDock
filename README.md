@@ -1,18 +1,22 @@
-# VideoDock
+# Zido 字動
 
-Preview a playlist, pick the videos you want, and save them as MP4, WebM, MP3 or M4A. VideoDock keeps your queue on disk so you can close the app and resume later. Use creator captions, transcribe your own recordings offline, or translate subtitles into several languages.
+**Download. Transcribe. Translate.**
+
+Pick videos from a playlist and save them as MP4, WebM, MP3 or M4A. Zido can automatically transcribe speech offline or use the creator’s captions, then translate them into bilingual subtitles. Your queue is saved between sessions.
+
+The name **字動** sounds like **自動** (*zì dòng*, “automatic”) in Mandarin. The first character, **字**, means a written character.
 
 **Windows x64** · **0.8.0** · English and 繁體中文 · [What's new](CHANGELOG.md) · [User guide](docs/guide.md) · [Build and test](docs/development.md)
 
-![VideoDock Downloads page with a sample playlist, selected entries and an active download](docs/downloads.png)
+![Zido Downloads page with a sample playlist, selected entries and an active download](docs/downloads.png)
 
 ## Run on Windows
 
-Install **64-bit Python 3.12** and open PowerShell. Clone the repository, or download and extract the [source ZIP](https://github.com/Lucidity0000/VideoDock/archive/refs/heads/main.zip) and open PowerShell in the extracted folder.
+Install **64-bit Python 3.12** and open PowerShell. Clone the repository, or download and extract the [source ZIP](https://github.com/Lucidity0000/Zido/archive/refs/heads/main.zip) and open PowerShell in the extracted folder.
 
 ```powershell
-git clone https://github.com/Lucidity0000/VideoDock.git
-Set-Location VideoDock
+git clone https://github.com/Lucidity0000/Zido.git
+Set-Location Zido
 ```
 
 Run setup once, then start the desktop.
@@ -34,7 +38,7 @@ The core handles video and audio, creator captions, subtitle imports and exports
 2. Choose a precision if available, then click **Set up…**. Check the engine and model sizes. Select **CPU** or **NVIDIA**, then click **Install**. Uncheck the model if you only need the engine.
 3. Choose **Use** to apply a downloaded model. **Models → Components** lets you switch devices, verify, repair or remove engines independently of your model files.
 
-Moving from 0.7.0? Keep the same data directory and model folder. The queue, settings and completed files carry over. Install just the engines your existing models need. See [engine sizes and offline use](docs/captions.md#local-engines).
+Moving from VideoDock? Zido reuses your [existing profile](docs/guide.md#persistence-and-recovery) and model folder. If you’re upgrading from 0.7.0, install just the engines your existing models need. See [engine sizes and offline use](docs/captions.md#local-engines).
 
 This repository contains the source. For local portable folders and installer builds, see [Windows builds](docs/development.md#windows-builds) and [distribution notes](DISTRIBUTION.md).
 
@@ -61,7 +65,7 @@ Queues open paused. Start **Captioning** and **Translating** separately, or turn
 
 ## Project
 
-VideoDock uses Python, PySide6, SQLite, yt-dlp and FFmpeg. Use it with media you are authorized to obtain and process.
+Zido uses Python, PySide6, SQLite, yt-dlp and FFmpeg. Use it with media you are authorized to obtain and process.
 
 Original code and artwork are under the [MIT License](LICENSE). Dependencies and model packages keep their own terms. See [credits](CREDITS.md), [third-party notices](THIRD_PARTY_NOTICES.md) and [citation metadata](CITATION.cff).
 

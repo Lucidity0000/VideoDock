@@ -52,7 +52,7 @@ def main():
     output = ROOT / ".test-artifacts" / "model-resources"
     output.mkdir(parents=True, exist_ok=True)
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
-    os.environ["VIDEODOCK_DATA_DIR"] = str(output / "appdata")
+    os.environ["ZIDO_DATA_DIR"] = str(output / "appdata")
     from videodock import __version__
     from videodock import controller as controller_module
     from videodock.caption_models import catalog, is_ready, model_spec, verify_model
@@ -66,7 +66,7 @@ def main():
         return
     if args.packaged:
         from videodock.dependencies import packaged_worker_command
-        worker = packaged_worker_command(ROOT / "dist" / f"VideoDock-{__version__}" / "_internal")
+        worker = packaged_worker_command(ROOT / "dist" / f"Zido-{__version__}" / "_internal")
         assert Path(worker[0]).is_file(), worker
         controller_module.worker_command = lambda: worker
 

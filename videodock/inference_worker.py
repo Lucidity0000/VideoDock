@@ -338,7 +338,7 @@ class GGTranslationRuntime:
         binary = (component_runtime.llama_server() if components.managed()
                   else resource_directory() / "vendor/llama/llama-server.exe")
         if not binary.is_file():
-            raise ValueError("Bundled llama.cpp runtime is missing. Reinstall VideoDock.")
+            raise ValueError("Bundled llama.cpp runtime is missing. Reinstall Zido.")
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]

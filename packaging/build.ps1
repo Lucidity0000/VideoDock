@@ -5,10 +5,10 @@ if (-not $Python) { $Python = Join-Path $projectRoot '.venv\Scripts\python.exe' 
 Push-Location $projectRoot
 try {
     $releaseVersion = (& $Python -c "import videodock; print(videodock.__version__)").Trim()
-    $releaseFolder = [IO.Path]::GetFullPath((Join-Path $projectRoot "dist\VideoDock-$releaseVersion"))
-    foreach ($target in @($releaseFolder, (Join-Path $projectRoot "dist\VideoDock-Setup-$releaseVersion.exe"),
-                          (Join-Path $projectRoot "dist\VideoDock-$releaseVersion-SHA256SUMS.txt"),
-                          (Join-Path $projectRoot "dist\VideoDock-$releaseVersion-SHA256FILES.txt"))) {
+    $releaseFolder = [IO.Path]::GetFullPath((Join-Path $projectRoot "dist\Zido-$releaseVersion"))
+    foreach ($target in @($releaseFolder, (Join-Path $projectRoot "dist\Zido-Setup-$releaseVersion.exe"),
+                          (Join-Path $projectRoot "dist\Zido-$releaseVersion-SHA256SUMS.txt"),
+                          (Join-Path $projectRoot "dist\Zido-$releaseVersion-SHA256FILES.txt"))) {
         if (Test-Path -LiteralPath $target) { throw 'Release artifacts already exist. Use a new version and output folder.' }
     }
     & $Python tools/fetch_dependencies.py
@@ -32,7 +32,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Portable compiler setup failed.' }
         $ISCC = Join-Path $projectRoot 'build\inno\ISCC.exe'
     }
-    & $ISCC packaging/VideoDock.iss
+    & $ISCC packaging/Zido.iss
     if ($LASTEXITCODE -ne 0) { throw 'Installer build failed.' }
     & $Python tools/write_release_checksums.py
     if ($LASTEXITCODE -ne 0) { throw 'Release checksum generation failed.' }

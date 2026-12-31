@@ -30,9 +30,9 @@ def main():
     if args.output:
         output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=args.output is None)
-    os.environ.update(QT_QPA_PLATFORM="offscreen", VIDEODOCK_DATA_DIR=str(output / "data"), HF_HUB_OFFLINE="1")
+    os.environ.update(QT_QPA_PLATFORM="offscreen", ZIDO_DATA_DIR=str(output / "data"), HF_HUB_OFFLINE="1")
     if args.engine_data:
-        os.environ.update(VIDEODOCK_DATA_DIR=str(args.engine_data.resolve()), VIDEODOCK_COMPONENT_MODE="managed")
+        os.environ.update(ZIDO_DATA_DIR=str(args.engine_data.resolve()), VIDEODOCK_COMPONENT_MODE="managed")
     from PySide6.QtWidgets import QApplication
 
     from videodock import controller
@@ -46,7 +46,7 @@ def main():
     fixture = ROOT / ".test-artifacts/local-captions/speech.flac"
     assert hashlib.sha256(fixture.read_bytes()).hexdigest() == "63a4b1e4c1dc655ac70961ffbf518acd249df237e5a0152faae9a4a836949715"
     if args.packaged:
-        folder = args.app_dir.resolve() if args.app_dir else ROOT / "dist" / f"VideoDock-{__version__}"
+        folder = args.app_dir.resolve() if args.app_dir else ROOT / "dist" / f"Zido-{__version__}"
         resources = folder / "_internal"
         os.environ["VIDEODOCK_RESOURCE_DIR"] = str(resources)
         from videodock.dependencies import packaged_worker_command
@@ -56,7 +56,7 @@ def main():
                     "-t", "65", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(source)],
                    check=True, timeout=30, **subprocess_flags())
     app = QApplication([])
-    store = Store(output / "data/videodock.sqlite3")
+    store = Store(output / "data/zido.sqlite3")
     store.set_preference("model_folder", str(models))
     settings = DownloadSettings(caption_source="local", caption_mode="sidecar", caption_model="base", spoken_language="en")
     store.queue_captions([str(source)], settings, str(output / "subtitles"))

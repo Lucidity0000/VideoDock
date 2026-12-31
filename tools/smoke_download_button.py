@@ -23,9 +23,9 @@ def main():
     args = parser.parse_args()
     output = args.output.resolve() if args.output else ROOT / ".test-artifacts/ui-refresh/download-button"
     output.mkdir(parents=True, exist_ok=args.output is None)
-    os.environ.update(QT_QPA_PLATFORM="offscreen", VIDEODOCK_DATA_DIR=str(output / "appdata"))
+    os.environ.update(QT_QPA_PLATFORM="offscreen", ZIDO_DATA_DIR=str(output / "appdata"))
     if args.engine_data:
-        os.environ.update(VIDEODOCK_DATA_DIR=str(args.engine_data.resolve()), VIDEODOCK_COMPONENT_MODE="managed")
+        os.environ.update(ZIDO_DATA_DIR=str(args.engine_data.resolve()), VIDEODOCK_COMPONENT_MODE="managed")
     from PySide6.QtWidgets import QApplication
 
     from videodock import controller
@@ -39,7 +39,7 @@ def main():
         from videodock.dependencies import packaged_worker_command
         controller.worker_command = lambda: packaged_worker_command(resources)
     app = QApplication([])
-    store = Store(output / "appdata/videodock.sqlite3")
+    store = Store(output / "appdata/zido.sqlite3")
     models = output / "models"
     store.set_preference("model_folder", str(models))
     spec = model_spec("m2m100-418m")

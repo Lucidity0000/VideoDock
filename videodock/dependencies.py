@@ -12,13 +12,26 @@ from pathlib import Path
 
 
 def data_directory() -> Path:
-    if os.environ.get("VIDEODOCK_DATA_DIR"):
-        return Path(os.environ["VIDEODOCK_DATA_DIR"]).expanduser().resolve()
+    override = os.environ.get("ZIDO_DATA_DIR") or os.environ.get("VIDEODOCK_DATA_DIR")
+    if override:
+        return Path(override).expanduser().resolve()
     if sys.platform == "win32":
-        return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "VideoDock"
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "VideoDock"
-    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "videodock"
+        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+    current, previous = ("Zido", "VideoDock") if sys.platform in ("win32", "darwin") else ("zido", "videodock")
+    # Reuse the whole profile, including its lock, model cache and saved paths.
+    if not (base / current).exists() and (base / previous).is_dir():
+        return base / previous
+    return base / current
+
+
+def database_path(root: Path) -> Path:
+    current = root / "zido.sqlite3"
+    previous = root / "videodock.sqlite3"
+    return previous if not current.exists() and previous.is_file() else current
 
 
 def resource_directory() -> Path:
@@ -72,7 +85,7 @@ def engine_command() -> list[str]:
     if updated:
         return [updated]
     if getattr(sys, "frozen", False):
-        raise RuntimeError("Bundled yt-dlp is missing. Reinstall VideoDock or use Check engine update.")
+        raise RuntimeError("Bundled yt-dlp is missing. Reinstall Zido or use Check engine update.")
     return [sys.executable, "-m", "yt_dlp"]
 
 

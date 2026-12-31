@@ -16,7 +16,7 @@ ROOT_FILES = (
     ".gitignore", "LICENSE", "README.md", "THIRD_PARTY_NOTICES.md", "CREDITS.md",
     "CITATION.cff", "CHANGELOG.md", "DISTRIBUTION.md", "RELEASE_VALIDATION.md",
     "pyproject.toml", "requirements.txt", "requirements-core.txt", "requirements-dev.txt", "requirements-inference.txt",
-    "requirements-inference.lock.txt", "run_videodock.py", "run_videodock_cli.py",
+    "requirements-inference.lock.txt", "zido.py", "run_videodock.py", "run_videodock_cli.py",
     "setup.ps1", "start.ps1", "docs/guide.md", "docs/captions.md", "docs/development.md", "docs/downloads.png",
     "docs/components.png", "packaging/dependencies.lock.json", "packaging/inference-runtime.lock.json",
     "tools/llama_system_cuda.c",
@@ -74,9 +74,9 @@ def main():
                         "sha256": hashlib.sha256(data).hexdigest(),
                         "git_blob_sha": hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()})
     version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
-    with zipfile.ZipFile(output / f"VideoDock-{version}-source.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(output / f"Zido-{version}-source.zip", "w", zipfile.ZIP_DEFLATED) as archive:
         for record in records:
-            archive.write(output / "source" / record["file"], "VideoDock/" + record["file"])
+            archive.write(output / "source" / record["file"], "Zido/" + record["file"])
     (output / "manifest.json").write_text(json.dumps(records, indent=2), encoding="utf-8")
     print(f"Staged {len(records)} source files ({sum(row['bytes'] for row in records):,} bytes); "
           "no executables, environments, model weights, databases, user media or cached outputs.")

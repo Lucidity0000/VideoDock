@@ -26,7 +26,7 @@ try {
         Set-Content -LiteralPath $marker -Value 'win64-py312-v1' -Encoding ASCII
         Write-Output 'Video and audio tools are ready. Choose optional local engines under Models > Components.'
     }
-    Write-Output 'Ready. Run .\start.ps1 to open VideoDock.'
+    Write-Output 'Ready. Run .\start.ps1 to open Zido.'
 } finally {
     Pop-Location
 }

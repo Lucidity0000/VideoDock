@@ -10,7 +10,7 @@ options = parser.parse_args()
 root = Path(SPECPATH).parent
 version = tomllib.loads((root / 'pyproject.toml').read_text(encoding='utf-8'))['project']['version']
 vendor = root / 'vendor'
-entries = [str(root / 'run_videodock.py')]
+entries = [str(root / 'zido.py')]
 tools = ['yt-dlp.exe', 'ffmpeg.exe', 'ffprobe.exe', 'deno.exe']
 entries.append(str(root / 'run_videodock_cli.py'))
 a = Analysis(
@@ -59,8 +59,8 @@ def application(index, name, console):
                console=console, disable_windowed_traceback=False)
 
 
-executables = [application(0, 'VideoDock', False)]
-executables.append(application(1, 'videodock-cli', True))
+executables = [application(0, 'Zido', False)]
+executables.append(application(1, 'zido-cli', True))
 coll = COLLECT(*executables, a.binaries, a.datas,
-               strip=False, upx=False, name=f'VideoDock-{version}')
+               strip=False, upx=False, name=f'Zido-{version}')
 

@@ -28,7 +28,7 @@ from videodock.store import Store
 
 
 def environment(profile):
-    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "VIDEODOCK_DATA_DIR": str(profile),
+    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "ZIDO_DATA_DIR": str(profile),
            "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
     env.pop("VIDEODOCK_RESOURCE_DIR", None)
     return env
@@ -36,7 +36,7 @@ def environment(profile):
 
 def idle(app, folder, count):
     data = folder / "data"
-    store = Store(data / "videodock.sqlite3")
+    store = Store(data / "zido.sqlite3")
     try:
         if count:
             items = [dict(title=f"Clip {i}", url=f"https://youtu.be/test{i}", duration=80) for i in range(count)]
@@ -45,7 +45,7 @@ def idle(app, folder, count):
     finally:
         store.close()
     output = folder / "idle.json"
-    subprocess.run([app / "VideoDock.exe", "--idle-test", output], env=environment(data), cwd=folder,
+    subprocess.run([app / "Zido.exe", "--idle-test", output], env=environment(data), cwd=folder,
                    timeout=40, check=True, **subprocess_flags())
     sample = json.loads(output.read_text(encoding="utf-8"))
     assert not sample["ai_imports"]
@@ -55,7 +55,7 @@ def idle(app, folder, count):
 def peak(app, profile, *args):
     """Sample simultaneous working sets rather than adding unrelated historical peaks."""
     highest = 0
-    with subprocess.Popen([app / "videodock-cli.exe", "--json", *args], env=environment(profile),
+    with subprocess.Popen([app / "zido-cli.exe", "--json", *args], env=environment(profile),
                           cwd=profile.parent, stdout=subprocess.DEVNULL, **subprocess_flags()) as process:
         deadline = time.monotonic() + 180
         while process.poll() is None:
@@ -116,7 +116,7 @@ def caption(app, folder, engines):
     (library / "active.json").write_text(json.dumps(components.activation(["cpu"])), encoding="utf-8")
     source = folder / "speech.flac"
     shutil.copyfile(fixtures / "speech.flac", source)
-    store = Store(data / "videodock.sqlite3")
+    store = Store(data / "zido.sqlite3")
     try:
         store.set_preference("model_folder", str(models))
         settings = DownloadSettings(caption_source="local", caption_mode="sidecar", caption_model="base",
@@ -131,7 +131,7 @@ def caption(app, folder, engines):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--app-dir", type=Path, default=ROOT / "dist" / f"VideoDock-{__version__}")
+    parser.add_argument("--app-dir", type=Path, default=ROOT / "dist" / f"Zido-{__version__}")
     parser.add_argument("--engine-data", type=Path, help="Test profile with verified speech packages for the CPU test")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--runs", type=int, default=3)
@@ -139,7 +139,7 @@ def main():
     if args.runs < 1 or sys.platform != "win32":
         parser.error("Use at least one run on Windows.")
     app = args.app_dir.resolve()
-    if not (app / "VideoDock.exe").is_file():
+    if not (app / "Zido.exe").is_file():
         parser.error("Build the Windows application first.")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     tasks = {"empty": lambda root: idle(app, root, 0), "queued_500": lambda root: idle(app, root, 500),

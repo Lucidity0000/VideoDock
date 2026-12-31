@@ -23,8 +23,8 @@ def main():
 
     output = ROOT / ".test-artifacts/gpu/cancellation"
     output.mkdir(parents=True, exist_ok=True)
-    os.environ["VIDEODOCK_DATA_DIR"] = str(output / "appdata")
-    os.environ["VIDEODOCK_RESOURCE_DIR"] = str(ROOT / "dist" / f"VideoDock-{__version__}" / "_internal")
+    os.environ["ZIDO_DATA_DIR"] = str(output / "appdata")
+    os.environ["VIDEODOCK_RESOURCE_DIR"] = str(ROOT / "dist" / f"Zido-{__version__}" / "_internal")
     models = ROOT / ".test-artifacts/model-resources/source/models"
     cancel, events, outcomes = threading.Event(), [], []
     settings = DownloadSettings(caption_device="cuda", cpu_fallback=False)

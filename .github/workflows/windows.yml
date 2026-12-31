@@ -44,6 +44,6 @@ jobs:
       # Complete DISTRIBUTION.md before uploading bundled binaries anywhere.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: VideoDock-validation-reports
+          name: Zido-validation-reports
           path: .test-artifacts/releases/*/packaged/report.json
 

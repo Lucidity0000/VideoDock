@@ -33,10 +33,10 @@ def windows_icon(path):
     from PySide6.QtGui import QGuiApplication, QIcon
     from PySide6.QtSvg import QSvgRenderer
 
-    app = QGuiApplication.instance() or QGuiApplication(["VideoDock", "-platform", "offscreen"])
+    app = QGuiApplication.instance() or QGuiApplication(["Zido", "-platform", "offscreen"])
     source = str(ROOT / "videodock" / "assets" / "mark.svg")
     if not QSvgRenderer(source).isValid():
-        raise RuntimeError("Cannot read the VideoDock SVG mark.")
+        raise RuntimeError("Cannot read the Zido SVG mark.")
     mark = QIcon(source)
     sizes = (16, 24, 32, 48, 64, 128, 256)
     index, images = bytearray(), bytearray()
@@ -44,7 +44,7 @@ def windows_icon(path):
         buf = QBuffer()
         buf.open(QIODevice.OpenModeFlag.WriteOnly)
         if not mark.pixmap(size, size).save(buf, "PNG"):
-            raise RuntimeError("Qt could not render the VideoDock icon.")
+            raise RuntimeError("Qt could not render the Zido icon.")
         data = bytes(buf.data())
         offset = 6 + len(sizes) * 16 + len(images)
         index.extend(struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(data), offset))
@@ -83,7 +83,7 @@ def install_verified_folder(app, target):
 
 def build_environment(work):
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYINSTALLER_CONFIG_DIR": str(work / "cache"),
-           "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "VIDEODOCK_DATA_DIR": str(work / "appdata")}
+           "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "ZIDO_DATA_DIR": str(work / "appdata")}
     # Keep unrelated OpenSSL, ICU and UCRT copies on the developer's PATH out of the release.
     windows = Path(os.environ["WINDIR"])
     base = Path(sys.base_prefix)
@@ -138,18 +138,18 @@ def build_worker(target: Path):
 
 def freeze_desktop(work, logs, env, icon):
     freeze(sys.executable, work / "desktop", work / "output",
-           ["packaging/VideoDock.spec", "--", "--app-icon", icon], logs, env)
-    return work / "output" / f"VideoDock-{VERSION}"
+           ["packaging/Zido.spec", "--", "--app-icon", icon], logs, env)
+    return work / "output" / f"Zido-{VERSION}"
 
 
 def build(target, work, logs):
-    print(f"Building VideoDock {VERSION}", flush=True)
+    print(f"Building Zido {VERSION}", flush=True)
     env = build_environment(work)
-    icon = work / "VideoDock.ico"
+    icon = work / "Zido.ico"
     windows_icon(icon)
     app = freeze_desktop(work, logs, env, icon)
     build_worker(app / "_internal/vendor/worker-runtime")
-    if not (app / "videodock-cli.exe").is_file():
+    if not (app / "zido-cli.exe").is_file():
         raise SystemExit("Console entry point missing.")
     print("Checking all seven pages, CLI and local download...", flush=True)
     run([sys.executable, "tools/smoke_packaged.py", "--app-dir", app, "--output", logs / "smoke"],
@@ -159,7 +159,7 @@ def build(target, work, logs):
     result = {"version": VERSION, "profile": "modular", "target": str(target), "bytes": size,
               "gui_cli_worker_smoke": True}
     (logs / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
-    print(f"Ready  {target / 'VideoDock.exe'}  ({size / 2**20:,.1f} MiB)", flush=True)
+    print(f"Ready  {target / 'Zido.exe'}  ({size / 2**20:,.1f} MiB)", flush=True)
 
 
 def main():
@@ -172,7 +172,7 @@ def main():
         if not folder.resolve().is_relative_to(ROOT):
             parser.error("The build and dist directories must live in this workspace.")
         folder.mkdir(exist_ok=True)
-    target = dist / f"VideoDock-{VERSION}"
+    target = dist / f"Zido-{VERSION}"
     if target.exists() or target.resolve().parent != dist.resolve():
         parser.error(f"Choose a fresh build location. The output already exists or is invalid: {target}")
     if not all((ROOT / "vendor" / name).is_file() for name in TOOLS):
@@ -181,7 +181,7 @@ def main():
     receipts.mkdir(exist_ok=True, parents=True)
     logs = Path(tempfile.mkdtemp(prefix="windows-", dir=receipts))
     print(f"Build log  {logs}", flush=True)
-    with tempfile.TemporaryDirectory(prefix="videodock-", dir=scratch) as folder:
+    with tempfile.TemporaryDirectory(prefix="zido-", dir=scratch) as folder:
         build(target, Path(folder), logs)
 
 

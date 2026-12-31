@@ -196,7 +196,7 @@ def authorize(config, cancel, emit):
             self.send_response(200 if valid else 400)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.end_headers()
-            self.wfile.write(b"VideoDock: return to the app to finish connecting." if valid else b"Invalid authorization response.")
+            self.wfile.write(b"Zido: return to the app to finish connecting." if valid else b"Invalid authorization response.")
 
         def log_message(self, *_):
             pass
@@ -255,7 +255,7 @@ def ensure_folder(folder, token):
             folder = folders[0]["id"]
         else:
             folder = _json_request(API + "/files?fields=id", token=token, method="POST", body={
-                "name": "VideoDock", "mimeType": "application/vnd.google-apps.folder", "appProperties": {"videodock": "root"}})["id"]
+                "name": "Zido", "mimeType": "application/vnd.google-apps.folder", "appProperties": {"videodock": "root"}})["id"]
     info = _json_request(API + "/files/" + quote(folder, safe="") + "?fields=id,mimeType,trashed,capabilities(canAddChildren)&supportsAllDrives=true", token=token)
     if info.get("trashed") or info.get("mimeType") != "application/vnd.google-apps.folder" or not info.get("capabilities", {}).get("canAddChildren"):
         raise ValueError("Choose an accessible Drive folder that allows adding files.")

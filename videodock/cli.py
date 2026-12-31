@@ -13,8 +13,8 @@ from pathlib import Path
 
 
 def parser():
-    result = argparse.ArgumentParser(prog="videodock-cli", description="VideoDock command-line downloader")
-    result.add_argument("--data-dir", type=Path, help="Separate app data directory (also VIDEODOCK_DATA_DIR)")
+    result = argparse.ArgumentParser(prog="zido-cli", description="Zido media downloads, automatic captions and subtitle translation")
+    result.add_argument("--data-dir", type=Path, help="Separate app data directory (also ZIDO_DATA_DIR)")
     result.add_argument("--json", action="store_true", help="Machine-readable JSON / JSON-lines progress")
     commands = result.add_subparsers(dest="command", required=True)
     from .components import VARIANTS
@@ -61,7 +61,7 @@ def parser():
     actions = drive.add_subparsers(dest="action", required=True)
     connect = actions.add_parser("connect")
     connect.add_argument("--client", type=Path, required=True, help="Google desktop OAuth client JSON")
-    connect.add_argument("--folder", default="", help="Accessible folder ID; blank creates a VideoDock folder")
+    connect.add_argument("--folder", default="", help="Accessible folder ID; blank creates a Zido folder")
     connect.add_argument("--mode", choices=("backup", "destination"), default="backup")
     for name in ("status", "disconnect", "retry"):
         actions.add_parser(name)
@@ -217,7 +217,7 @@ def main(argv=None):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
     if args.data_dir:
-        os.environ["VIDEODOCK_DATA_DIR"] = str(args.data_dir.resolve())
+        os.environ["ZIDO_DATA_DIR"] = str(args.data_dir.resolve())
     try:
         if args.command == "components" and args.action == "list":
             return manage_components(args)
@@ -228,23 +228,23 @@ def main(argv=None):
         from PySide6.QtCore import QCoreApplication, QLockFile
 
         from . import presets
-        from .dependencies import data_directory
+        from .dependencies import data_directory, database_path
         from .models import DownloadSettings
         from .store import Store
 
-        application = QCoreApplication.instance() or QCoreApplication(["videodock-cli"])
+        application = QCoreApplication.instance() or QCoreApplication(["zido-cli"])
         root = data_directory()
         root.mkdir(parents=True, exist_ok=True)
         lock = QLockFile(str(root / "instance.lock"))
         lock.setStaleLockTime(0)
         if not lock.tryLock(100):
-            raise ValueError("VideoDock is using this data directory. Close it or choose --data-dir.")
+            raise ValueError("Zido is using this data directory. Close it or choose --data-dir.")
         if args.command == "components":
             try:
                 return manage_components(args)
             finally:
                 lock.unlock()
-        store = Store(root / "videodock.sqlite3")
+        store = Store(database_path(root))
         try:
             if args.command in {"add", "download"}:
                 settings = DownloadSettings.from_dict(store.preference("settings", {}))
@@ -255,7 +255,7 @@ def main(argv=None):
                 settings = replace(settings, **{name: getattr(args, name) for name in ("format", "height") if getattr(args, name) is not None})
                 settings.validate()
                 from .media import check_destination
-                destination = args.destination or Path(store.preference("destination", str(Path.home() / "Videos/VideoDock")))
+                destination = args.destination or Path(store.preference("destination", str(Path.home() / "Videos/Zido")))
                 check_destination(destination.expanduser().resolve())
                 entries, errors = inspect(args.urls, args.json)
                 drive = store.preference("drive", {}) if args.drive else None
@@ -333,7 +333,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         return 130
     except (OSError, ValueError, TypeError) as exc:
-        print(f"VideoDock: {exc}", file=sys.stderr)
+        print(f"Zido: {exc}", file=sys.stderr)
         return 2
 
 

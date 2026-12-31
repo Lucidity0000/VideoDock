@@ -1,4 +1,4 @@
-# VideoDock user guide
+# Zido user guide
 
 [Windows setup](../README.md#run-on-windows) · [Queues](#queue-controls) · [Saved lists](#favorite-playlists-and-custom-lists) · [Captions](captions.md) · [Drive](#google-drive-destination-or-backup) · [CLI](#command-line-interface) · [Troubleshooting](#troubleshooting)
 
@@ -24,9 +24,9 @@
 
 ### Format, resolution and captions
 
-MP4 uses H.264 video and AAC audio. WebM uses VP8, VP9 or AV1 with Opus or Vorbis. VideoDock prefers compatible streams. FFmpeg converts incompatible streams when conversion is enabled.
+MP4 uses H.264 video and AAC audio. WebM uses VP8, VP9 or AV1 with Opus or Vorbis. Zido prefers compatible streams. FFmpeg converts incompatible streams when conversion is enabled.
 
-Resolution sets a maximum. VideoDock selects the best source under the limit and checks unknown resolutions after download, downscaling if needed. Audio presets set the output bitrate. Transcoding cannot improve the original source quality.
+Resolution sets a maximum. Zido selects the best source under the limit and checks unknown resolutions after download, downscaling if needed. Audio presets set the output bitrate. Transcoding cannot improve the original source quality.
 
 Two jobs run at once by default. Change this to 1–4 in **Preferences**. Shared settings can be saved with **Save defaults**, and settings and the default destination are remembered when adding a batch. Uncheck **Remember destination** for a temporary batch location.
 
@@ -34,7 +34,7 @@ Caption choices distinguish creator-provided and automatic captions. The languag
 
 ## Queue controls
 
-VideoDock opens with three paused queues. **Downloading** retrieves and converts media, **Captioning** acquires or transcribes source captions, and **Translating** creates and exports additional tracks. Captioning and translating share one inference slot. Downloads run independently. Each queue shows its own progress. Downloading also shows speed and estimated time remaining.
+Zido opens with three paused queues. **Downloading** retrieves and converts media, **Captioning** acquires or transcribes source captions, and **Translating** creates and exports additional tracks. Captioning and translating share one inference slot. Downloads run independently. Each queue shows its own progress. Downloading also shows speed and estimated time remaining.
 
 Open **Options** beside **Save to** for playlist folders, duplicate handling and automatic handoffs. **Auto-start captioning after download** and **Auto-start translation after captioning** are initially off. Each handoff starts the whole next queue, including older pending items. Adding jobs alone never starts a queue. Explicitly pausing a stage blocks subsequent handoffs until you start it or re-enable its auto-start option.
 
@@ -58,7 +58,7 @@ Open the expanded controls on **Queue** or **More…** on **Downloads**.
 
 ### Schedule a queue
 
-**Queue schedules…** sets one-time Start, Pause or Resume actions in local time. VideoDock stores the times in UTC. Leave the app open or running in the tray. Schedules cannot wake the computer. Overdue actions appear as **missed** at launch. Cancelled schedules disappear from the panel and remain disabled.
+**Queue schedules…** sets one-time Start, Pause or Resume actions in local time. Zido stores the times in UTC. Leave the app open or running in the tray. Schedules cannot wake the computer. Overdue actions appear as **missed** at launch. Cancelled schedules disappear from the panel and remain disabled.
 
 **Background and completion…** controls desktop notifications and closing to the tray. The tray menu can show the window, start or pause each queue and exit. Notification delivery depends on Windows settings.
 
@@ -137,13 +137,13 @@ Open **Settings presets / backup…** under **Download settings** or **Preferenc
 
 In **Item settings** or **Edit selected pending jobs…**, **Load into editor** changes the editor only. Review the checked fields before applying. Existing stage locks still apply.
 
-Choose **English** or **繁體中文** under **Interface language** and restart VideoDock. This setting is independent of spoken language, captions and translations. Technical identifiers, titles, notes and upstream error messages may keep their original text.
+Choose **English** or **繁體中文** under **Interface language** and restart Zido. This setting is independent of spoken language, captions and translations. Technical identifiers, titles, notes and upstream error messages may keep their original text.
 
 ## Google Drive destination or backup
 
 1. Create a **Desktop app** OAuth client with the Drive API enabled. Keep its JSON file private. See [Google’s desktop setup](https://developers.google.com/identity/protocols/oauth2/native-app).
 2. Open **Google Drive…** beside **Save to** or **Preferences → Google Drive destination / backup…**. Choose the client file and connect in your browser.
-3. Leave the folder ID empty to create or reuse an app-owned **VideoDock** folder. A supplied folder must be accessible to the client and allow new files. The [`drive.file` scope](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) limits access to existing folders.
+3. Leave the folder ID empty to create a **Zido** folder or reuse the existing app folder, including one named **VideoDock**. A supplied folder must be accessible to the client and allow new files. The [`drive.file` scope](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) limits access to existing folders.
 4. Choose **Backup** to upload after saving locally, or **Destination** to use the local folder for staging. Enable automatic uploads and save. Both modes retain local files, so allow enough disk space.
 
 Each queued job keeps its original account and folder. Uploads start after all enabled media and subtitle stages succeed. The app sends the completed media, recorded subtitles and editable cues. Missing recorded files produce an error.
@@ -158,26 +158,26 @@ Credentials and resumable session URLs live under the app data directory’s `pr
 
 ## Command-line interface
 
-Run `.\.venv\Scripts\python.exe -m videodock cli --help` from a checkout, `.\videodock-cli.exe --help` in a portable folder or `videodock-cli --help` after installing the project. Without `cli`, `python -m videodock` opens the desktop.
+Run `.\.venv\Scripts\python.exe -m zido cli --help` from a checkout, `.\zido-cli.exe --help` in a portable folder or `zido-cli --help` after installing the project. Without `cli`, `python -m zido` opens the desktop.
 
 The CLI shares the app’s settings, queue and instance lock. Close the GUI or pass `--data-dir <isolated-folder>` before the command. Use `--json` before the command for structured results and JSON-lines progress.
 
 ### Manage local engines
 
-Run `components list` to see each engine’s name, status and remaining download size. From source, replace `.\videodock-cli.exe` with `.\.venv\Scripts\python.exe -m videodock cli`. See [local engines](captions.md#local-engines) for the model mapping.
+Run `components list` to see each engine’s name, status and remaining download size. From source, replace `.\zido-cli.exe` with `.\.venv\Scripts\python.exe -m zido cli`. See [local engines](captions.md#local-engines) for the model mapping.
 
 ```powershell
-.\videodock-cli.exe components list
-.\videodock-cli.exe components install cpu
-.\videodock-cli.exe components verify cpu
-.\videodock-cli.exe components repair cpu
+.\zido-cli.exe components list
+.\zido-cli.exe components install cpu
+.\zido-cli.exe components verify cpu
+.\zido-cli.exe components repair cpu
 ```
 
-For an offline machine, use `components fetch` on a connected computer and transfer the resulting folder. Use the same VideoDock version at both ends. The install checks each archive against the bundled size and SHA-256 pins. Model weights are separate. Select a model folder containing previously verified weights to use them offline.
+For an offline machine, use `components fetch` on a connected computer and transfer the resulting folder. Use the same Zido version at both ends. The install checks each archive against the bundled size and SHA-256 pins. Model weights are separate. Select a model folder containing previously verified weights to use them offline.
 
 ```powershell
-.\videodock-cli.exe components fetch cpu "D:\Offline\VideoDock"
-.\videodock-cli.exe components install cpu --source "D:\Offline\VideoDock"
+.\zido-cli.exe components fetch cpu "D:\Offline\Zido"
+.\zido-cli.exe components install cpu --source "D:\Offline\Zido"
 ```
 
 Use `components remove cpu` to remove the selected engine and `components clean` to clear unneeded packages and partial engine downloads. These operations preserve model files.
@@ -187,13 +187,13 @@ Use `components remove cpu` to remove the selected engine and `components clean`
 Replace `VIDEO_ID` and `PLAYLIST_ID` with sources you have permission to use and choose an existing local drive. The following commands show independent examples.
 
 ```powershell
-.\.venv\Scripts\python.exe -m videodock cli preview "https://www.youtube.com/watch?v=VIDEO_ID"
-.\.venv\Scripts\python.exe -m videodock cli add "https://www.youtube.com/playlist?list=PLAYLIST_ID" --destination "D:\Videos"
-.\.venv\Scripts\python.exe -m videodock cli run --stage download
-.\.venv\Scripts\python.exe -m videodock cli --json jobs
-.\.venv\Scripts\python.exe -m videodock cli download "https://www.youtube.com/watch?v=VIDEO_ID" --format mp3 --destination "D:\Audio"
-.\.venv\Scripts\python.exe -m videodock cli preset export "settings-backup.json"
-.\.venv\Scripts\python.exe -m videodock cli preset import "settings-backup.json"
+.\.venv\Scripts\python.exe -m zido cli preview "https://www.youtube.com/watch?v=VIDEO_ID"
+.\.venv\Scripts\python.exe -m zido cli add "https://www.youtube.com/playlist?list=PLAYLIST_ID" --destination "D:\Videos"
+.\.venv\Scripts\python.exe -m zido cli run --stage download
+.\.venv\Scripts\python.exe -m zido cli --json jobs
+.\.venv\Scripts\python.exe -m zido cli download "https://www.youtube.com/watch?v=VIDEO_ID" --format mp3 --destination "D:\Audio"
+.\.venv\Scripts\python.exe -m zido cli preset export "settings-backup.json"
+.\.venv\Scripts\python.exe -m zido cli preset import "settings-backup.json"
 ```
 
 - `add` only queues jobs. `download` queues and runs pending work. `run` accepts `--stage download`, `caption`, `translation` or `all`.
@@ -211,7 +211,9 @@ Replace `VIDEO_ID` and `PLAYLIST_ID` with sources you have permission to use and
 
 ## Persistence and recovery
 
-Windows data is stored at `%LOCALAPPDATA%\VideoDock\videodock.sqlite3`. Set `VIDEODOCK_DATA_DIR` to use another data directory. A single-instance lock prevents two windows from operating the same queue.
+New Windows profiles use `%LOCALAPPDATA%\Zido\zido.sqlite3`. If you already use VideoDock, Zido reuses `%LOCALAPPDATA%\VideoDock` in place when no Zido profile exists. This keeps your queue, settings, model files and Drive connection together. Existing `videodock.sqlite3` databases and version 1 settings backups still work.
+
+To select a profile explicitly, use `--data-dir` in the CLI or set `ZIDO_DATA_DIR`. The older `VIDEODOCK_DATA_DIR` variable still works when the new one is unset. A single-instance lock prevents two windows from operating the same queue.
 
 Interrupted jobs return to the appropriate paused queue at launch. Holds and completed stages stay intact. Closing stops workers and preserves pending work unless close-to-tray is enabled. The app migrates existing database records automatically.
 
@@ -220,7 +222,7 @@ Interrupted jobs return to the appropriate paused queue at launch. Holds and com
 | Partial media, also kept after cancellation | `.videodock/<job-id>/` |
 | Saved transcription segments | `.videodock-captions/<job-id>/transcription.json` |
 
-Temporary caption audio is cleared on completion, failure or graceful cancellation. After a forced stop the next retry clears it. VideoDock checks free space and write access, validates media with ffprobe and reserves output names to preserve existing files.
+Temporary caption audio is cleared on completion, failure or graceful cancellation. After a forced stop the next retry clears it. Zido checks free space and write access, validates media with ffprobe and reserves output names to preserve existing files.
 
 ## Dependencies and updates
 
@@ -235,8 +237,8 @@ Windows builds include FFmpeg, ffprobe, Deno, and the official yt-dlp executable
 | Symptom | What to check |
 | --- | --- |
 | The launcher asks for setup | In the project folder, run one of the [setup commands](../README.md#run-on-windows). For a specific interpreter, use `.\setup.ps1 -Python "C:\Path\To\python.exe"`. |
-| A tool is missing | Run `.\.venv\Scripts\python.exe -m videodock --diagnose` to print detected locations. Close the app and run setup for your profile to restore the pinned tools. |
+| A tool is missing | Run `.\.venv\Scripts\python.exe -m zido --diagnose` to print detected locations. Close the app and run setup for your profile to restore the pinned tools. |
 | A job stays queued | Check the selected stage, individual holds, schedules, retry time and **Job timeline…**. Review [queue controls](#queue-controls). |
 | A job waits for a model | Select the job and click **Download required model**. Install the [engine](captions.md#local-engines) if prompted, then start the stage if paused. Existing media and completed tracks carry over. |
-| The CLI says another instance is running | Exit VideoDock, including its tray icon, or use `--data-dir` before the CLI command to work with a separate database. |
-| Drive refuses a folder | Leave the folder ID empty to let VideoDock create a folder it can access. Check [Drive setup](#google-drive-destination-or-backup) before retrying. |
+| The CLI says another instance is running | Exit Zido, including its tray icon, or use `--data-dir` before the CLI command to work with a separate database. |
+| Drive refuses a folder | Leave the folder ID empty to let Zido create a folder it can access. Check [Drive setup](#google-drive-destination-or-backup) before retrying. |

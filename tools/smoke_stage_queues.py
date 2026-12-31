@@ -39,9 +39,9 @@ def main():
     if args.output:
         output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=args.output is None)
-    os.environ.update(QT_QPA_PLATFORM="offscreen", VIDEODOCK_DATA_DIR=str(output / "data"), HF_HUB_OFFLINE="1")
+    os.environ.update(QT_QPA_PLATFORM="offscreen", ZIDO_DATA_DIR=str(output / "data"), HF_HUB_OFFLINE="1")
     if args.engine_data:
-        os.environ.update(VIDEODOCK_DATA_DIR=str(args.engine_data.resolve()), VIDEODOCK_COMPONENT_MODE="managed")
+        os.environ.update(ZIDO_DATA_DIR=str(args.engine_data.resolve()), VIDEODOCK_COMPONENT_MODE="managed")
     from PySide6.QtWidgets import QApplication
 
     from videodock import controller
@@ -51,7 +51,7 @@ def main():
     from videodock.store import Store
 
     if args.packaged:
-        folder = args.app_dir.resolve() if args.app_dir else ROOT / "dist" / f"VideoDock-{__version__}"
+        folder = args.app_dir.resolve() if args.app_dir else ROOT / "dist" / f"Zido-{__version__}"
         resources = folder / "_internal"
         os.environ["VIDEODOCK_RESOURCE_DIR"] = str(resources)
         from videodock.dependencies import packaged_worker_command
@@ -67,7 +67,7 @@ def main():
                     "-i", "color=size=320x180:rate=15", "-i", str(speech),
                     "-t", "11", "-shortest", "-c:v", "libx264", "-c:a", "aac", str(media)], check=True, timeout=30)
     app = QApplication([])
-    store = Store(output / "data/videodock.sqlite3")
+    store = Store(output / "data/zido.sqlite3")
     store.set_preference("model_folder", str(fixtures / "models"))
     settings = DownloadSettings(caption_source="local", caption_mode="embed", caption_model="base",
                                 spoken_language="en", caption_device="cpu", translate=True,

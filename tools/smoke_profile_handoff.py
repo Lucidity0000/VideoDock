@@ -24,7 +24,7 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="Fresh directory for test data and reports")
-    parser.add_argument("--app-dir", type=Path, default=ROOT / "dist" / f"VideoDock-{__version__}")
+    parser.add_argument("--app-dir", type=Path, default=ROOT / "dist" / f"Zido-{__version__}")
     parser.add_argument("--source", type=Path, help="Offline directory of pinned CPU wheels")
     args = parser.parse_args()
     fixtures = ROOT / ".test-artifacts/local-captions"
@@ -38,10 +38,10 @@ def main():
     data = output / "profile"
     media = output / "語音.flac"
     shutil.copyfile(fixture, media)
-    env = {**os.environ, "VIDEODOCK_DATA_DIR": str(data), "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
+    env = {**os.environ, "ZIDO_DATA_DIR": str(data), "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
     env.pop("VIDEODOCK_RESOURCE_DIR", None)
     env.pop("VIDEODOCK_INFERENCE_SOURCE", None)
-    db = data / "videodock.sqlite3"
+    db = data / "zido.sqlite3"
     store = Store(db)
     try:
         store.set_preference("model_folder", str(models))
@@ -53,7 +53,7 @@ def main():
         store.close()
 
     def cli(*args_list, expected_code=0):
-        exe = args.app_dir.resolve() / "videodock-cli.exe"
+        exe = args.app_dir.resolve() / "zido-cli.exe"
         result = subprocess.run([str(exe), "--data-dir", str(data), "--json", *args_list], env=env, cwd=output,
                                 check=False, timeout=600, capture_output=True, text=True, encoding="utf-8",
                                 **subprocess_flags())

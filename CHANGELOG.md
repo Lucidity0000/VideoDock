@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- VideoDock is now **Zido 字動**. Use `Zido.exe` and `zido-cli.exe` on Windows or `python -m zido` from source. Existing [profiles and settings backups](docs/guide.md#persistence-and-recovery) still work.
+
 ## 0.8.0 — 2026-12-29
 
 - Replace the Lightweight and Full Windows builds with one core. Existing queues, settings, saved media and model folders carry over.

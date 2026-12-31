@@ -19,7 +19,7 @@ MANIFEST = ROOT / "packaging" / "dependencies.lock.json"
 
 def fetch(url: str):
     return urllib.request.urlopen(
-        urllib.request.Request(url, headers={"User-Agent": "VideoDock-build/0.1"}), timeout=60
+        urllib.request.Request(url, headers={"User-Agent": "Zido-build/0.1"}), timeout=60
     )
 
 

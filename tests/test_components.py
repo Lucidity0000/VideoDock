@@ -279,7 +279,7 @@ def test_fetch_reuses_verified_archives_without_activating_and_rejects_conflicts
         "type": "component_done", "action": "fetch", "key": "qwen",
     }
     assert sorted(requests) == ["core.whl", "speak.whl"]
-    assert not root.exists() and not (data / "videodock.sqlite3").exists()
+    assert not root.exists() and not (data / "zido.sqlite3").exists()
     assert cli.main(args) == 0
     assert len(requests) == 2
     assert cli.main([*args[:4], "install", "qwen", "--source", str(folder)]) == 0
@@ -321,4 +321,4 @@ def test_cli_offline_install_list_verify_remove_and_no_queue(app, library, capsy
     assert [r["id"] for r in rows if r["installed"]] == ["cpu"]
     assert cli.main([*args, "remove", "cpu"]) == 0
     assert cli.main([*args, "clean"]) == 0
-    assert not (data / "videodock.sqlite3").exists()
+    assert not (data / "zido.sqlite3").exists()

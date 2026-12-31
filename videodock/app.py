@@ -12,7 +12,7 @@ def main() -> int:
         from .worker import main as worker_main
 
         return worker_main()
-    parser = argparse.ArgumentParser(description="VideoDock desktop downloader")
+    parser = argparse.ArgumentParser(description="Zido desktop downloader with automatic captions and subtitle translation")
     parser.add_argument(
         "--diagnose", action="store_true", help="Print dependency checks without starting the GUI"
     )
@@ -28,13 +28,13 @@ def main() -> int:
     from PySide6.QtCore import QLockFile
     from PySide6.QtWidgets import QApplication, QMessageBox
 
-    from .dependencies import data_directory
+    from .dependencies import data_directory, database_path
     from .store import Store
     from .ui import MainWindow
 
     application = QApplication(sys.argv)
-    application.setApplicationName("VideoDock")
-    application.setOrganizationName("VideoDock")
+    application.setApplicationName("Zido")
+    application.setOrganizationName("Zido")
     application.setStyle("Fusion")
     root = data_directory()
     root.mkdir(parents=True, exist_ok=True)
@@ -42,10 +42,10 @@ def main() -> int:
     lock.setStaleLockTime(0)
     if not lock.tryLock(100):
         QMessageBox.information(
-            None, "VideoDock is already running", "Use the existing VideoDock window to manage the queue."
+            None, "Zido is already running", "Use the existing Zido window to manage the queue."
         )
         return 1
-    store = Store(root / "videodock.sqlite3")
+    store = Store(database_path(root))
     try:
         window = MainWindow(store)
         window.show()

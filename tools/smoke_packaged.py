@@ -13,12 +13,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
-DEFAULT_OUTPUT = ROOT / ".test-artifacts" / "releases" / VERSION / "packaged"
+DEFAULT_OUTPUT = ROOT / ".test-artifacts" / "releases" / f"Zido-{VERSION}" / "packaged"
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--app-dir", type=Path, default=ROOT / "dist" / f"VideoDock-{VERSION}")
+    parser.add_argument("--app-dir", type=Path, default=ROOT / "dist" / f"Zido-{VERSION}")
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     args = parser.parse_args()
     output = args.output.resolve()
@@ -26,9 +26,9 @@ def main():
     environment = os.environ.copy()
     environment.pop("VIDEODOCK_RESOURCE_DIR", None)
     environment["QT_QPA_PLATFORM"] = "offscreen"
-    environment["VIDEODOCK_DATA_DIR"] = str(output / "appdata")
+    environment["ZIDO_DATA_DIR"] = str(output / "appdata")
     environment["PYTHONIOENCODING"] = "utf-8"
-    gui = args.app_dir.resolve() / "VideoDock.exe"
+    gui = args.app_dir.resolve() / "Zido.exe"
     subprocess.run([str(gui), "--smoke-test", str(output)], env=environment, check=True, timeout=60)
     report = json.loads((output / "report.json").read_text(encoding="utf-8"))
     assert report["tabs"] == 7 and (output / "window.png").is_file()
@@ -68,7 +68,7 @@ def main():
         cwd=output, env=environment, capture_output=True, timeout=30,
     )
     assert isolated.returncode == 0, isolated.stderr
-    cli = gui.with_name("videodock-cli.exe")
+    cli = gui.with_name("zido-cli.exe")
     if cli.is_file():
         result = subprocess.run([str(cli), "--json", "jobs"], env=environment, capture_output=True,
                                 text=True, encoding="utf-8", timeout=30, check=True)

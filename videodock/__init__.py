@@ -1,3 +1,3 @@
-"""VideoDock desktop downloader."""
+"""Zido desktop downloader."""
 
 __version__ = "0.8.0"

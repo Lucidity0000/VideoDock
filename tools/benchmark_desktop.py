@@ -15,7 +15,8 @@ sys.path.insert(0, str(ROOT))
 
 def run(root, count, preview_count, *, workspace=False):
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
-    os.environ["VIDEODOCK_DATA_DIR"] = str(root)
+    # --source can point at a release from before the rename.
+    os.environ["ZIDO_DATA_DIR"] = os.environ["VIDEODOCK_DATA_DIR"] = str(root)
     from PySide6.QtGui import QFontDatabase, QImageReader
     from PySide6.QtSvg import QSvgRenderer
     from PySide6.QtWidgets import QApplication, QProgressBar, QWidget
@@ -115,7 +116,7 @@ if __name__ == "__main__":
     parser.add_argument("--jobs", type=int, default=500)
     parser.add_argument("--preview", type=int, default=200)
     parser.add_argument("--workspace", action="store_true", help="Also visit Queue, History and Library")
-    parser.add_argument("--source", type=Path, default=ROOT, help="Benchmark this local VideoDock source tree")
+    parser.add_argument("--source", type=Path, default=ROOT, help="Benchmark this local Zido source tree")
     args = parser.parse_args()
     if min(args.jobs, args.preview) < 1:
         parser.error("Both counts must be positive.")

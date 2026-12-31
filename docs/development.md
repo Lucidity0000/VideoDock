@@ -1,4 +1,4 @@
-# Developing VideoDock
+# Developing Zido
 
 [Quick start](../README.md) · [Validation results](../RELEASE_VALIDATION.md) · [Distribution checklist](../DISTRIBUTION.md)
 
@@ -23,7 +23,7 @@ Use a new temporary directory each time. Pytest clears an existing `--basetemp`.
 
 The automated acceptance suite uses an HTTP media server and real yt-dlp, FFmpeg and ffprobe. It covers all four formats, caption timing/embedding/burning, audio caption sidecars, ordering and per-item overrides, duplicate preservation, mixed-success batches, process cancellation, HTTP-range resume, restart recovery, Unicode, unavailable videos, full/unwritable destinations, and update integrity failures. Network-independent tests do not establish that a particular live YouTube video is available from a given account/network.
 
-[Windows CI](https://github.com/Lucidity0000/VideoDock/actions/workflows/windows.yml) runs Ruff and the isolated suite on pushes and pull requests. The optional manual build runs the packaged checks and uploads a validation report. It does not publish a Windows release.
+[Windows CI](https://github.com/Lucidity0000/Zido/actions/workflows/windows.yml) runs Ruff and the isolated suite on pushes and pull requests. The optional manual build runs the packaged checks and uploads a validation report. It does not publish a Windows release.
 
 ## Benchmarks
 
@@ -33,7 +33,7 @@ Add `--workspace` to visit Queue, History and Library after loading the preview.
 
 ```powershell
 $python = ".\.venv\Scripts\python.exe"
-& $python tools/benchmark_desktop.py --jobs 20000 --preview 20000 --workspace --source ..\VideoDock-previous
+& $python tools/benchmark_desktop.py --jobs 20000 --preview 20000 --workspace --source ..\Zido-previous
 & $python tools/benchmark_desktop.py --jobs 20000 --preview 20000 --workspace
 ```
 
@@ -65,7 +65,7 @@ Use a clean Windows x64 CPython **3.12** distribution with an ordinary standard 
 .\.venv\Scripts\python.exe tools/build_portable.py
 ```
 
-Open `dist\VideoDock-0.8.0\VideoDock.exe` or `videodock-cli.exe` and keep the folder intact. The builder refuses to replace an existing destination. It validates the GUI, both command-line entry points, the worker's isolated module paths and HTTPS context, a loopback media download, conversion, creator captions and a job waiting for a missing engine. Logs are under `.test-artifacts\portable\`.
+Open `dist\Zido-0.8.0\Zido.exe` or `zido-cli.exe` and keep the folder intact. The builder refuses to replace an existing destination. It validates the GUI, both command-line entry points, the worker's isolated module paths and HTTPS context, a loopback media download, conversion, creator captions and a job waiting for a missing engine. Logs are under `.test-artifacts\portable\`.
 
 ### Installer
 
@@ -81,11 +81,11 @@ For development with preinstalled ML packages, run `.\setup.ps1 -DeveloperRuntim
 
 Developer setup uses hard links for identical DLLs and Python extensions shared by `.venv-inference`, `vendor\cuda12` and the legacy `vendor\inference` helper. Each runtime keeps its original paths. File Explorer can count the same bytes more than once. On a filesystem without hard links, setup keeps independent copies.
 
-For an existing checkout, close VideoDock and run `.\.venv\Scripts\python.exe tools\dedupe_inference.py` to see how much space can be saved. Add `--apply` to share files that match by path, size and SHA-256. Never edit a shared binary in place. Replace it with a new file, as the runtime installer does. This command leaves system toolkits, model weights and release builds untouched.
+For an existing checkout, close Zido and run `.\.venv\Scripts\python.exe tools\dedupe_inference.py` to see how much space can be saved. Add `--apply` to share files that match by path, size and SHA-256. Never edit a shared binary in place. Replace it with a new file, as the runtime installer does. This command leaves system toolkits, model weights and release builds untouched.
 
 ### Use an installed CUDA toolkit in a developer checkout
 
-With the developer runtime installed, you can opt in to system CUDA for Index GGUF translation. Close VideoDock and build the optional launcher once from the repository root using MinGW-w64 GCC on Windows x64.
+With the developer runtime installed, you can opt in to system CUDA for Index GGUF translation. Close Zido and build the optional launcher once from the repository root using MinGW-w64 GCC on Windows x64.
 
 ```powershell
 gcc -O2 -Wall -o vendor\llama\videodock-system-cuda.exe tools\llama_system_cuda.c
@@ -109,7 +109,7 @@ Use the project Python for each script and a new output folder for each run. The
 The isolated media, speech and translation fixtures live under `.test-artifacts/`. Only run commands that fetch models when you want those downloads. Use a fresh output directory for each check.
 
 - `tools/smoke_captions.py --download` installs and verifies Base, checks interruption and resume, then transcribes a short test recording. `tools/smoke_translation.py --download` adds M2M100 and checks translated tracks and bilingual burn-in. Use a development environment with the preinstalled CPU dependencies for these fixture downloads.
-- Prepare an isolated engine profile with `.\dist\VideoDock-0.8.0\videodock-cli.exe --data-dir .test-artifacts\engines components install cpu`. Replace `cpu` with other engine IDs when running GPU tests.
+- Prepare an isolated engine profile with `.\dist\Zido-0.8.0\zido-cli.exe --data-dir .test-artifacts\engines components install cpu`. Replace `cpu` with other engine IDs when running GPU tests.
 - Use `--app-dir <folder> --engine-data .test-artifacts/engines --output <new-folder>` with `tools/smoke_captions.py --offline --cpu-only`, `tools/smoke_queue_controls.py --check-release`, `tools/smoke_translation.py --cpu-only` and `tools/smoke_stage_queues.py --auto-download`. The queue test checks a 65-second recording and restarts a worker after idle release.
 - `tools/smoke_profile_handoff.py --output <new-folder>` verifies that a job waiting for an engine completes with the same ID after CLI installation. It downloads the CPU engine unless you specify `--source <folder>` with the [offline archives](guide.md#manage-local-engines).
 - `tools/smoke_resource_models.py --check-sources` checks pinned repositories and asset URLs. `tools/smoke_gpu_pipeline.py --app-dir <folder> --engine-data <test-profile> --models <fixture-root> --translator index-translate-2b-q4-k-m --align --without-toolkit --output <new-folder>` exercises the Qwen 4-bit speech model, Qwen aligner and Index 2B 4-bit translation model with CPU fallback disabled. It needs the corresponding verified models and NVIDIA engines.

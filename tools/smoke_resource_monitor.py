@@ -60,7 +60,7 @@ def main():
                 grandchild.wait(timeout=15)
         return
     output.mkdir(parents=True, exist_ok=False)
-    os.environ["VIDEODOCK_DATA_DIR"] = str(output / "appdata")
+    os.environ["ZIDO_DATA_DIR"] = str(output / "appdata")
     from videodock.process_resources import ProcessSampler
     from videodock.resources import cpu_times, gpu_snapshot, system_memory
     from videodock.windows_job import WindowsJob

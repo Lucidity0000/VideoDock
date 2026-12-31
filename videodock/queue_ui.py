@@ -182,7 +182,7 @@ class ScheduleDialog(QDialog):
         self.setWindowTitle(tr("Queue schedules"))
         self.resize(780, 480)
         layout = QVBoxLayout(self)
-        layout.addWidget(plain_label(tr("Choose a local date and time. VideoDock must remain open (the tray is supported). Schedules do not wake the computer. Overdue schedules from a closed app are marked missed on launch. Queue pause lets active work finish.")))
+        layout.addWidget(plain_label(tr("Choose a local date and time. Zido must remain open (the tray is supported). Schedules do not wake the computer. Overdue schedules from a closed app are marked missed on launch. Queue pause lets active work finish.")))
         form = QFormLayout()
         self.stage, self.action = QComboBox(), QComboBox()
         for title, key in (("Downloading", "download"), ("Captioning", "caption"), ("Translating", "translation")):
@@ -249,7 +249,7 @@ class QueueOptionsDialog(QDialog):
             control.setChecked(window.store.preference("notify_" + key, True))
             self.notifications[key] = control
             layout.addWidget(control)
-        layout.addWidget(plain_label(tr("Desktop notifications depend on system notification settings. Errors and completion also appear inside VideoDock.")))
+        layout.addWidget(plain_label(tr("Desktop notifications depend on system notification settings. Errors and completion also appear inside Zido.")))
         self.power = QComboBox()
         for title, value in (("Do nothing", "none"), ("Sleep", "sleep"), ("Hibernate", "hibernate"), ("Shut down", "shutdown")):
             self.power.addItem(tr(title), value)

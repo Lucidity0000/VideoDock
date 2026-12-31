@@ -90,7 +90,7 @@ class PresetDialog(QDialog):
                 self.message.setText(str(exc))
 
     def export(self):
-        path, _ = QFileDialog.getSaveFileName(self, tr("Export settings backup"), "videodock-settings.json", "JSON (*.json)")
+        path, _ = QFileDialog.getSaveFileName(self, tr("Export settings backup"), "zido-settings.json", "JSON (*.json)")
         if path:
             try:
                 presets.write_backup(path, self.current())
@@ -112,6 +112,6 @@ class PresetDialog(QDialog):
                 return
             presets.restore(self.store, self.incoming)
             self.window.apply_preferences()
-            self.message.setText(tr("Settings restored. Interface language changes apply after restarting VideoDock."))
+            self.message.setText(tr("Settings restored. Interface language changes apply after restarting Zido."))
         except (OSError, ValueError, TypeError) as exc:
             self.message.setText(str(exc))

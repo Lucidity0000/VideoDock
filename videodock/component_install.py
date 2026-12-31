@@ -86,7 +86,7 @@ def _fetch(spec, part, cancel, progress, source=None):
         offset = part.stat().st_size if part.exists() else 0
         if offset == expected:
             break
-        headers = {"User-Agent": f"VideoDock/{__version__}", "Accept-Encoding": "identity"}
+        headers = {"User-Agent": f"Zido/{__version__}", "Accept-Encoding": "identity"}
         if offset:
             headers["Range"] = f"bytes={offset}-"
         try:

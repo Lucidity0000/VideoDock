@@ -34,11 +34,11 @@ def main():
     os.environ["HF_HUB_OFFLINE"] = "1"
     output = args.output.resolve() if args.output else ROOT / ".test-artifacts" / "translation"
     output.mkdir(parents=True, exist_ok=args.output is None)
-    os.environ["VIDEODOCK_DATA_DIR"] = str(output / "data")
+    os.environ["ZIDO_DATA_DIR"] = str(output / "data")
     if args.app_dir:
         os.environ["VIDEODOCK_RESOURCE_DIR"] = str(args.app_dir.resolve() / "_internal")
     if args.engine_data:
-        os.environ.update(VIDEODOCK_DATA_DIR=str(args.engine_data.resolve()), VIDEODOCK_COMPONENT_MODE="managed")
+        os.environ.update(ZIDO_DATA_DIR=str(args.engine_data.resolve()), VIDEODOCK_COMPONENT_MODE="managed")
     from PySide6.QtWidgets import QApplication
 
     from videodock.caption_models import is_ready, model_spec
@@ -118,7 +118,7 @@ def main():
     if args.packaged:
         from videodock import __version__
 
-        folder = args.app_dir.resolve() if args.app_dir else ROOT / "dist" / f"VideoDock-{__version__}"
+        folder = args.app_dir.resolve() if args.app_dir else ROOT / "dist" / f"Zido-{__version__}"
         os.environ["VIDEODOCK_RESOURCE_DIR"] = str(folder / "_internal")
         proc = subprocess.Popen(
             packaged_worker_command(folder / "_internal"),

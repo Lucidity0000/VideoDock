@@ -72,7 +72,7 @@ Distributors must retain upstream licenses and satisfy corresponding source dist
 
 This document summarizes principal dependencies; it is not a complete license/NOTICE archive
 for frozen binaries. See CREDITS.md for acknowledgments and DISTRIBUTION.md for the remaining
-binary redistribution requirements. Original VideoDock source, upstream software, model
+binary redistribution requirements. Original Zido source, upstream software, model
 weights and media are distinct works and retain their respective terms. Attribution does
 not imply endorsement or grant rights to third-party recordings.
 

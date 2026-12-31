@@ -20,7 +20,7 @@ ASSETS = {"win32": "yt-dlp.exe", "darwin": "yt-dlp_macos", "linux": "yt-dlp_linu
 def request(url: str):
     return urllib.request.urlopen(
         urllib.request.Request(
-            url, headers={"User-Agent": "VideoDock/0.1", "Accept": "application/vnd.github+json"}
+            url, headers={"User-Agent": "Zido/0.1", "Accept": "application/vnd.github+json"}
         ),
         timeout=30,
     )

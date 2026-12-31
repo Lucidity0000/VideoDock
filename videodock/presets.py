@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .models import DownloadSettings
 
-FORMAT = "videodock-settings"
+FORMAT = "zido-settings"
 BOOLEAN_KEYS = {"playlist_folders", "auto_start_caption", "auto_start_translation", "notify_completion",
                 "notify_failure", "close_to_tray", "preview_minimized", "queue_minimized",
                 "show_system_resources", "show_application_resources", "sidebar_compact"}
@@ -19,8 +19,8 @@ PREFERENCE_KEYS |= {"table_layout_" + key for key in LAYOUT_KEYS}
 
 
 def validate_backup(value):
-    if not isinstance(value, dict) or value.get("format") != FORMAT or value.get("version") != 1:
-        raise ValueError("Choose a VideoDock settings backup, version 1.")
+    if not isinstance(value, dict) or value.get("format") not in (FORMAT, "videodock-settings") or value.get("version") != 1:
+        raise ValueError("Choose a Zido settings backup, version 1.")
     if set(value) - {"format", "version", "settings", "preferences"}:
         raise ValueError("Unsupported backup fields.")
     raw, preferences = value.get("settings"), value.get("preferences", {})

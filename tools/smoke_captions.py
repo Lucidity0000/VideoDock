@@ -38,9 +38,9 @@ def main():
     output.mkdir(parents=True, exist_ok=args.output is None)
     if args.app_dir:
         os.environ["VIDEODOCK_RESOURCE_DIR"] = str(args.app_dir.resolve() / "_internal")
-    os.environ["VIDEODOCK_DATA_DIR"] = str(output / ("packaged-data" if args.packaged else "source-data"))
+    os.environ["ZIDO_DATA_DIR"] = str(output / ("packaged-data" if args.packaged else "source-data"))
     if args.engine_data:
-        os.environ.update(VIDEODOCK_DATA_DIR=str(args.engine_data.resolve()), VIDEODOCK_COMPONENT_MODE="managed")
+        os.environ.update(ZIDO_DATA_DIR=str(args.engine_data.resolve()), VIDEODOCK_COMPONENT_MODE="managed")
     from PySide6.QtWidgets import QApplication
 
     from videodock import __version__
@@ -166,7 +166,7 @@ def main():
     }
     results = {}
     if args.packaged:
-        folder = args.app_dir.resolve() if args.app_dir else ROOT / "dist" / f"VideoDock-{__version__}"
+        folder = args.app_dir.resolve() if args.app_dir else ROOT / "dist" / f"Zido-{__version__}"
         resource = folder / "_internal"
         worker = packaged_worker_command(resource)
         env = os.environ.copy()

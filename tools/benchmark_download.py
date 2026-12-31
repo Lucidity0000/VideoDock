@@ -73,11 +73,12 @@ def main():
     parser.add_argument("--runs", type=int, default=3)
     args = parser.parse_args()
     if args.runs < 1 or not (args.source / "videodock" / "engine.py").is_file():
-        parser.error("Choose a local VideoDock source tree and a positive run count.")
+        parser.error("Choose a local Zido source tree and a positive run count.")
     sys.path.insert(0, str(args.source.resolve()))
     os.environ["VIDEODOCK_RESOURCE_DIR"] = str(ROOT)
     with tempfile.TemporaryDirectory() as folder:
-        os.environ["VIDEODOCK_DATA_DIR"] = str(Path(folder) / "data")
+        # --source can point at a release from before the rename.
+        os.environ["ZIDO_DATA_DIR"] = os.environ["VIDEODOCK_DATA_DIR"] = str(Path(folder) / "data")
         print(json.dumps(benchmark(Path(folder), args.runs), indent=2))
 
 

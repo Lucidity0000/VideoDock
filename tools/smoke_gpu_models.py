@@ -24,7 +24,7 @@ def main():
     parser.add_argument("--audio", type=Path, default=Path(".test-artifacts/gpu/jfk.wav"))
     parser.add_argument("--report", type=Path, default=Path(".test-artifacts/gpu/inference.json"))
     args = parser.parse_args()
-    os.environ["VIDEODOCK_DATA_DIR"] = str(Path(".test-artifacts/gpu/data").resolve())
+    os.environ["ZIDO_DATA_DIR"] = str(Path(".test-artifacts/gpu/data").resolve())
     results = []
     for model_id in args.models:
         spec, cancel = model_spec(model_id), threading.Event()

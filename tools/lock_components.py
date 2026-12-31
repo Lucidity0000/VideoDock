@@ -27,7 +27,7 @@ typer urllib3""".split()
 
 
 def fetch(url):
-    with urlopen(Request(url, headers={"User-Agent": "VideoDock-component-lock"}), timeout=45) as source:
+    with urlopen(Request(url, headers={"User-Agent": "Zido-component-lock"}), timeout=45) as source:
         return source.read().decode("utf-8")
 
 

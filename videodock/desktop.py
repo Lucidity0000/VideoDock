@@ -38,7 +38,7 @@ class DesktopIntegration:
         self.process = None
         self.tray = QSystemTrayIcon(QIcon(f"{ASSETS}/mark.svg"), window)
         self.menu = QMenu(window)
-        self.menu.addAction(tr("Show VideoDock"), self.show)
+        self.menu.addAction(tr("Show Zido"), self.show)
         self.menu.addSeparator()
         for stage, title in (("download", "Downloading"), ("caption", "Captioning"), ("translation", "Translating")):
             menu = self.menu.addMenu(title)
@@ -48,9 +48,9 @@ class DesktopIntegration:
         self.menu.addAction(tr("Background and completion…"), window.queue_options)
         self.menu.addAction(tr("Cancel power action"), lambda: self.arm("none"))
         self.menu.addSeparator()
-        self.menu.addAction(tr("Exit VideoDock"), self.exit)
+        self.menu.addAction(tr("Exit Zido"), self.exit)
         self.tray.setContextMenu(self.menu)
-        self.tray.setToolTip(tr("VideoDock"))
+        self.tray.setToolTip(tr("Zido"))
         self.tray.activated.connect(lambda reason: self.show() if reason == QSystemTrayIcon.ActivationReason.Trigger else None)
         self.tray.messageClicked.connect(self.show)
         if self.available:
@@ -89,7 +89,7 @@ class DesktopIntegration:
                 and not any(u["state"] == "failed" for u in window.store.uploads()))
 
     def check_countdown(self):
-        self.tray.setToolTip(tr("VideoDock · " + self.window.summary.text()))
+        self.tray.setToolTip(tr("Zido") + " · " + self.window.summary.text())
         if self.countdown and not self.ready():
             self.arm("none")
 

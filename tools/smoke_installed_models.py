@@ -29,7 +29,7 @@ def main():
     parser.add_argument("--engine-data", type=Path, help="Path to an isolated test profile with engines")
     args = parser.parse_args()
     version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
-    folder = args.app_dir.resolve() if args.app_dir else ROOT / "dist" / f"VideoDock-{version}"
+    folder = args.app_dir.resolve() if args.app_dir else ROOT / "dist" / f"Zido-{version}"
     output = args.output.resolve() if args.output else ROOT / ".test-artifacts/releases" / version / "installed-ui"
     output.mkdir(parents=True, exist_ok=args.output is None)
     data = output / "appdata"
@@ -44,7 +44,7 @@ def main():
             target = destination / record.relative_to(source)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(record, target)
-    store = Store(data / "videodock.sqlite3")
+    store = Store(data / "zido.sqlite3")
     try:
         store.set_preference("model_folder", str(models))
         # Selecting a translation model turns on translation. Supply a target
@@ -54,9 +54,9 @@ def main():
         store.close()
     environment = os.environ.copy()
     environment.pop("VIDEODOCK_RESOURCE_DIR", None)
-    environment.update(QT_QPA_PLATFORM="offscreen", VIDEODOCK_DATA_DIR=str(data), PYTHONIOENCODING="utf-8")
+    environment.update(QT_QPA_PLATFORM="offscreen", ZIDO_DATA_DIR=str(data), PYTHONIOENCODING="utf-8")
     subprocess.run(
-        [str(folder / "VideoDock.exe"), "--smoke-test", str(output)],
+        [str(folder / "Zido.exe"), "--smoke-test", str(output)],
         env=environment, check=True, timeout=45,
     )
     report = json.loads((output / "report.json").read_text(encoding="utf-8"))

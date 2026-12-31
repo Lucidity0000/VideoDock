@@ -65,12 +65,12 @@ def test_snapshot_contents_and_hashes(tmp_path, monkeypatch):
     records = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
     expected = {"docs/downloads.png", "pyproject.toml", "tools/example.py"}
     assert {entry["file"] for entry in records} == expected
-    with zipfile.ZipFile(output / "VideoDock-1.0-source.zip") as archive:
-        assert set(archive.namelist()) == {"VideoDock/" + name for name in expected}
-        assert archive.read("VideoDock/docs/downloads.png") == screenshot
-        assert archive.read("VideoDock/tools/example.py") == b"# example\n"
+    with zipfile.ZipFile(output / "Zido-1.0-source.zip") as archive:
+        assert set(archive.namelist()) == {"Zido/" + name for name in expected}
+        assert archive.read("Zido/docs/downloads.png") == screenshot
+        assert archive.read("Zido/tools/example.py") == b"# example\n"
         for entry in records:
-            data = archive.read("VideoDock/" + entry["file"])
+            data = archive.read("Zido/" + entry["file"])
             assert hashlib.sha256(data).hexdigest() == entry["sha256"]
     with pytest.raises(SystemExit, match="empty publication folder"):
         publication.main()

@@ -24,7 +24,7 @@ def main():
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
-    os.environ["VIDEODOCK_DATA_DIR"] = str(output / "appdata")
+    os.environ["ZIDO_DATA_DIR"] = str(output / "appdata")
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QFontDatabase
     from PySide6.QtWidgets import QApplication

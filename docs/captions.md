@@ -25,7 +25,7 @@ Open **Models**. Click **Set up…** beside a model to see its engine, device op
 
 Qwen and Transformers share the speech engine for audio preparation. Installing either adds CPU speech if needed. Qwen and NVIDIA speech also share CUDA 12 libraries. For example, adding Qwen NVIDIA after NVIDIA speech downloads about 264.5 MiB. Index runs independently. Each engine has one active version. The NVIDIA version can run on CPU, too.
 
-- To change devices, pick the other version and click **Switch**. VideoDock checks the replacement before activating it. Downloading the NVIDIA version still requires a compatible GPU and driver to accelerate a job.
+- To change devices, pick the other version and click **Switch**. Zido checks the replacement before activating it. Downloading the NVIDIA version still requires a compatible GPU and driver to accelerate a job.
 - **Manage → Verify** checks installed files and starts the engine without a model. **Repair** replaces missing or damaged packages. Cancel a transfer and choose **Install** again to resume. **Clear unused files** discards abandoned engine packages and partial transfers.
 - **Manage → Remove** keeps model files, settings, jobs and saved media. Remove Qwen and Transformers first if you want to remove the shared speech engine. Change the model folder separately under **Models**.
 - Engines live under `components/win64-py312-v1` inside the [app data directory](guide.md#persistence-and-recovery). A new portable folder uses the same library. The [CLI](guide.md#command-line-interface) can prepare verified archives for offline installation.
@@ -61,7 +61,7 @@ Open **Models → Speech models** for the **Recommended** list. Select **Advance
 
 On a Qwen3-ASR or Index card, choose **4-bit** or **BF16**. For Index, the original BF16 weights are marked **Advanced**. Each precision has its own size, engine requirements, installation and progress. The check mark beside a precision means its files are installed. Choosing a precision only changes the card. **Use** applies the selected package to new jobs. Existing jobs retain their model IDs and revisions.
 
-VideoDock checks the first NVIDIA GPU reported by `nvidia-smi` when you open Models. Suggestions use total VRAM, with lighter options below 8 GiB and CPU suggestions below 4 GiB or when the GPU information is unavailable. Free memory and engine support vary. These suggestions leave your device and model selections unchanged.
+Zido checks the first NVIDIA GPU reported by `nvidia-smi` when you open Models. Suggestions use total VRAM, with lighter options below 8 GiB and CPU suggestions below 4 GiB or when the GPU information is unavailable. Free memory and engine support vary. These suggestions leave your device and model selections unchanged.
 
 ### Install a speech model
 
@@ -78,7 +78,7 @@ Open **Models → Speech models**. Check the language coverage, license and pack
 Package sizes describe disk space. Leave additional room for memory and temporary files. The storage folder is independent of the media destination. Changing the model folder selects a separate library and keeps the old one intact.
 
 - You can cancel, resume, repair or remove a package. A package in use cannot be repaired or removed. Duplicate downloads share one transfer.
-- **Waiting model** means the saved job needs an unavailable package. Select the job and click **Download required model**. Review the engine choice if prompted. VideoDock never downloads weights on launch.
+- **Waiting model** means the saved job needs an unavailable package. Select the job and click **Download required model**. Review the engine choice if prompted. Zido never downloads weights on launch.
 - Once installed, local transcription works offline without an account, upload or API key.
 
 ### Language and processing
@@ -99,7 +99,7 @@ A worker processes captions while downloads continue. It reuses models across ad
 
 **Retry selected** resumes captions using existing media. Completed 30-second speech segments are saved. After a restart the worker resumes at the first incomplete segment. Changing the source file or speech settings can invalidate checkpoints. Changing export, translation or retry settings preserves completed speech.
 
-**Download settings → Captions → Failed segment fallback** selects a second recognizer for failed segments. Install both models first. VideoDock records the model used for each segment and reports both errors when a fallback also fails. Review timing near segment boundaries.
+**Download settings → Captions → Failed segment fallback** selects a second recognizer for failed segments. Install both models first. Zido records the model used for each segment and reports both errors when a fallback also fails. Review timing near segment boundaries.
 
 A pending job retains its source and completed tracks. Install the required engine and model, then start the stage if paused. A model that repeatedly emits the same text on a short fragment may stop with a repetition error. Review the audio and try a different recognizer or a segment fallback. See [known limits](../RELEASE_VALIDATION.md#known-limits).
 
@@ -118,7 +118,7 @@ The [model catalog](../videodock/model_catalog.json) lists immutable revisions, 
 | Qwen3-ASR-1.7B | 4,087,644,754 bytes | 1,319,893,217 bytes |
 | Qwen3-ForcedAligner-0.6B | 1,847,235,286 bytes | Unavailable |
 
-The original weights use **BF16** Safetensors. The full packages include tokenizer and processor configuration and all weight shards. Verified ARK Python modules run in an isolated inference worker. For Index and Qwen GGUF, VideoDock downloads the specific Q4_K_M file and its required supporting files.
+The original weights use **BF16** Safetensors. The full packages include tokenizer and processor configuration and all weight shards. Verified ARK Python modules run in an isolated inference worker. For Index and Qwen GGUF, Zido downloads the specific Q4_K_M file and its required supporting files.
 
 **Use** selects the recognizer, translation model or optional word aligner. The selection uses the installed engine’s device. You can change the device and fallback under **Download settings → Captions**. Additional models run in an isolated process.
 
@@ -138,10 +138,10 @@ The budgets cover model weights. Kernels, temporary tensors and caches use addit
 
 ### Monitor resources
 
-Use **Preferences** to show system usage, VideoDock usage or both. Visible monitors share a background sample every two seconds. Hiding both stops sampling. Hover over a line for details and process IDs. The queue and timeline report the inference backend, device and any fallback or offloading.
+Use **Preferences** to show system usage, Zido usage or both. Visible monitors share a background sample every two seconds. Hiding both stops sampling. Hover over a line for details and process IDs. The queue and timeline report the inference backend, device and any fallback or offloading.
 
 - **System** reports whole-computer CPU and RAM. NVIDIA GPU and VRAM readings require `nvidia-smi`.
-- **VideoDock** includes the desktop, workers, helpers and native GPU servers. CPU is normalized to total capacity. Summed working sets can count shared pages more than once.
+- **Zido** includes the desktop, workers, helpers and native GPU servers. CPU is normalized to total capacity. Summed working sets can count shared pages more than once.
 - On Windows, app GPU usage shows the busiest owned WDDM engine. VRAM sums dedicated memory reported for these processes. Missing counters appear as unavailable. See Microsoft’s [GPU accounting](https://devblogs.microsoft.com/directx/gpus-in-the-task-manager/) and [process memory counters](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getprocessmemoryinfo).
 
 ## Translation and multilingual subtitles
@@ -165,7 +165,7 @@ Under **Subtitle style**, preview the font, size, color, position, outline, shad
 
 ### Partial results and edits
 
-VideoDock translates each language directly from the same source cues and timestamps. It removes overlapping rolling text and splits oversized inputs. Hitting an output limit fails the affected language. Empty cues stay empty. A **Partial** result keeps successful tracks and records the other errors.
+Zido translates each language directly from the same source cues and timestamps. It removes overlapping rolling text and splits oversized inputs. Hitting an output limit fails the affected language. Empty cues stay empty. A **Partial** result keeps successful tracks and records the other errors.
 
 Choose **History → Caption tools → Retry / regenerate language** for a single target. Source edits mark affected translations stale. Manual target edits are kept unless you explicitly regenerate them.
 

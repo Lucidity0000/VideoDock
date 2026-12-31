@@ -72,7 +72,7 @@ def main():
                 "languages": languages,
                 "license": "MIT",
                 "guidance": guidance,
-                "measured_guidance": "VideoDock hardware measurements pending; see README for upstream benchmarks.",
+                "measured_guidance": "Zido hardware measurements pending; see README for upstream benchmarks.",
                 "files": files,
                 "bytes": sum(f["size"] for f in files),
             }

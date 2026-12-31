@@ -25,7 +25,7 @@ def app():
 
 @pytest.fixture(autouse=True)
 def isolated_app_data(tmp_path, monkeypatch, request):
-    monkeypatch.setenv("VIDEODOCK_DATA_DIR", str(tmp_path / "appdata"))
+    monkeypatch.setenv("ZIDO_DATA_DIR", str(tmp_path / "appdata"))
     yield
     if "app" in request.fixturenames:
         from PySide6.QtCore import QCoreApplication, QEvent

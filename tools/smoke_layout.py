@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 OUTPUT = Path(os.environ.get("VIDEODOCK_LAYOUT_OUTPUT", str(ROOT / ".test-artifacts/ui-refresh/layout")))
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
-os.environ["VIDEODOCK_DATA_DIR"] = str(OUTPUT / "appdata")
+os.environ["ZIDO_DATA_DIR"] = str(OUTPUT / "appdata")
 
 
 def main():
@@ -28,7 +28,7 @@ def main():
     OUTPUT.mkdir(parents=True, exist_ok=True)
     app = QApplication([])
     app.setStyle("Fusion")
-    store = Store(OUTPUT / "appdata/videodock.sqlite3")
+    store = Store(OUTPUT / "appdata/zido.sqlite3")
     # Read only: cached verified packages stay in the isolated inference test library.
     store.set_preference("model_folder", str(ROOT / ".test-artifacts/model-resources/source/models"))
     settings = DownloadSettings(caption_source="local", caption_mode="burn",

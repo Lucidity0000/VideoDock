@@ -2,9 +2,9 @@
 
 ## Source repository
 
-[VideoDock](https://github.com/Lucidity0000/VideoDock) distributes the 0.8.0 source, documentation, tests, packaging scripts, original artwork, locale catalogs and dependency declarations. [Build instructions](docs/development.md) cover local Windows folders and the separate installer workflow. The source repository does not include compiled apps, an installer or model weights.
+[Zido](https://github.com/Lucidity0000/Zido) distributes the 0.8.0 source, documentation, tests, packaging scripts, original artwork, locale catalogs and dependency declarations. [Build instructions](docs/development.md) cover local Windows folders and the separate installer workflow. The source repository does not include compiled apps, an installer or model weights.
 
-Keep [LICENSE](LICENSE), [CREDITS.md](CREDITS.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [CITATION.cff](CITATION.cff) with the project. The project license covers original VideoDock material. Upstream dependencies and model packages retain their own terms.
+Keep [LICENSE](LICENSE), [CREDITS.md](CREDITS.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [CITATION.cff](CITATION.cff) with the project. The project license covers original Zido material. Upstream dependencies and model packages retain their own terms.
 
 Use the [source snapshot tool](docs/development.md#prepare-a-source-snapshot) and inspect the manifest and staged changes. Keep OAuth client files, tokens, resumable sessions, personal backups, application databases, media, model weights, downloaded upstream modules and diagnostic data outside Git. The documentation screenshot shows sample entries.
 
@@ -38,4 +38,4 @@ Check [GitHub's current release limits](https://docs.github.com/en/repositories/
 
 ## GitHub Actions
 
-[Windows checks](https://github.com/Lucidity0000/VideoDock/actions/workflows/windows.yml) run on pushes and pull requests. The manual build option validates packaging and uploads the test report only. Review the checklist against the exact files before distributing any binaries.
+[Windows checks](https://github.com/Lucidity0000/Zido/actions/workflows/windows.yml) run on pushes and pull requests. The manual build option validates packaging and uploads the test report only. Review the checklist against the exact files before distributing any binaries.

@@ -136,6 +136,8 @@ def test_presets_roundtrip_settings_layouts_without_accounts_or_jobs(app, store,
     store.set_preference("table_layout_preview", {"compact": True, "hidden": [4]})
     store.enqueue([{"title": "Kept", "url": "https://youtu.be/kept"}], DownloadSettings(), str(tmp_path))
     backup = presets.snapshot(store, replace(DownloadSettings(), format="mp3").to_dict())
+    assert backup["format"] == "zido-settings"
+    assert presets.validate_backup({**backup, "format": "videodock-settings"}) == backup
     assert "private" not in json.dumps(backup) and "video_players" not in backup["preferences"]
     file = tmp_path / "設定.json"
     presets.write_backup(file, backup)
@@ -165,6 +167,7 @@ def test_traditional_chinese_interface_preserves_user_titles_and_settings(app, s
     store.set_preference("interface_language", "zh-Hant")
     window = MainWindow(store)
     try:
+        assert window.windowTitle() == window.shell.sidebar.name.text() == "Zido 字動"
         assert window.tabs.tabText(0) == "下載"
         assert window.tabs.tabText(1) == "佇列"
         assert window.preview.horizontalHeaderItem(2).text() == "標題"
@@ -191,7 +194,7 @@ def test_localization_catalog_preserves_all_format_placeholders():
 
 
 def command(tmp_path, *arguments):
-    return subprocess.run([sys.executable, "-m", "videodock", "cli", "--data-dir", str(tmp_path / "data"),
+    return subprocess.run([sys.executable, "-m", "zido", "cli", "--data-dir", str(tmp_path / "data"),
                            "--json", *arguments], capture_output=True, encoding="utf-8", timeout=60)
 
 

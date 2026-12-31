@@ -20,7 +20,7 @@ def main():
         return
     api = "https://api.github.com/repos/jrsoftware/issrc/releases/tags/is-7_1_0"
     with urllib.request.urlopen(
-        urllib.request.Request(api, headers={"User-Agent": "VideoDock-build"}), timeout=30
+        urllib.request.Request(api, headers={"User-Agent": "Zido-build"}), timeout=30
     ) as response:
         release = json.load(response)
     asset = next(item for item in release["assets"] if item["name"] == "innosetup-7.1.0-x64.exe")

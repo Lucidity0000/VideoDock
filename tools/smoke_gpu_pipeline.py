@@ -40,7 +40,7 @@ def main():
     if args.output:
         folder = args.output.resolve()
     folder.mkdir(parents=True, exist_ok=args.output is None)
-    resource = ROOT / f"dist/VideoDock-{__version__}/_internal" if args.packaged else ROOT
+    resource = ROOT / f"dist/Zido-{__version__}/_internal" if args.packaged else ROOT
     if args.app_dir:
         resource = args.app_dir.resolve() / "_internal"
     command = (
@@ -50,7 +50,7 @@ def main():
     )
     environment = {
         **os.environ,
-        "VIDEODOCK_DATA_DIR": str(args.engine_data.resolve() if args.engine_data else folder / "data"),
+        "ZIDO_DATA_DIR": str(args.engine_data.resolve() if args.engine_data else folder / "data"),
         "VIDEODOCK_RESOURCE_DIR": str(resource),
         "PYTHONIOENCODING": "utf-8",
         "PYTHONUNBUFFERED": "1",

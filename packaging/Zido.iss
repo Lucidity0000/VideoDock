@@ -1,24 +1,28 @@
 #define AppVersion "0.8.0"
 [Setup]
 AppId={{C46AFA27-8D14-4E76-8F34-D2B6C116A93E}
-AppName=VideoDock
+AppName=Zido
 AppVersion={#AppVersion}
-AppPublisher=VideoDock
-DefaultDirName={localappdata}\Programs\VideoDock
-DefaultGroupName=VideoDock
+AppPublisher=Zido
+DefaultDirName={localappdata}\Programs\Zido
+DefaultGroupName=Zido
+UsePreviousGroup=no
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
-OutputBaseFilename=VideoDock-Setup-{#AppVersion}
+OutputBaseFilename=Zido-Setup-{#AppVersion}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-UninstallDisplayIcon={app}\VideoDock.exe
+UninstallDisplayIcon={app}\Zido.exe
 CloseApplications=yes
 
 [Files]
-Source: "..\dist\VideoDock-{#AppVersion}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\Zido-{#AppVersion}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Keep existing launch paths working on upgrades without leaving old binaries behind.
+Source: "..\dist\Zido-{#AppVersion}\Zido.exe"; DestDir: "{app}"; DestName: "VideoDock.exe"; Flags: ignoreversion onlyifdestfileexists
+Source: "..\dist\Zido-{#AppVersion}\zido-cli.exe"; DestDir: "{app}"; DestName: "videodock-cli.exe"; Flags: ignoreversion onlyifdestfileexists
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\guide.md"; DestDir: "{app}\docs"; Flags: ignoreversion
@@ -42,9 +46,9 @@ Source: "..\requirements-inference.lock.txt"; DestDir: "{app}"; Flags: ignorever
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
 
 [Icons]
-Name: "{group}\VideoDock"; Filename: "{app}\VideoDock.exe"
-Name: "{autodesktop}\VideoDock"; Filename: "{app}\VideoDock.exe"; Tasks: desktopicon
+Name: "{group}\Zido"; Filename: "{app}\Zido.exe"
+Name: "{autodesktop}\Zido"; Filename: "{app}\Zido.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\VideoDock.exe"; Description: "Open VideoDock"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Zido.exe"; Description: "Open Zido"; Flags: nowait postinstall skipifsilent
 

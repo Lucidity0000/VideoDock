@@ -24,8 +24,9 @@ def test_audio_settings_and_missing_language(app):
 
 
 def test_enqueue_selected_overrides_and_persisted_destination(app, store, tmp_path, monkeypatch):
-    monkeypatch.setenv("VIDEODOCK_DATA_DIR", str(tmp_path / "appdata"))
+    monkeypatch.setenv("ZIDO_DATA_DIR", str(tmp_path / "appdata"))
     window = MainWindow(store)
+    assert window.windowTitle() == window.shell.sidebar.name.text() == "Zido"
     window.destination.setText(str(tmp_path / "outputs"))
     for index in range(3):
         window._preview_event(

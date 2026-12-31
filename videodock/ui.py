@@ -645,7 +645,7 @@ class MainWindow(QMainWindow):
         self.closing = False
         self.release: dict | None = None
         self.network = None
-        self.setWindowTitle(tr("VideoDock"))
+        self.setWindowTitle(tr("Zido"))
         apply_palette(QApplication.instance())
         self.setMinimumSize(960, 620)
         available = self.screen().availableGeometry()
@@ -1041,7 +1041,7 @@ class MainWindow(QMainWindow):
         destination.addWidget(folder)
         destination.addWidget(label(tr("Save to")))
         self.destination = QLineEdit(
-            self.store.preference("destination", str(Path.home() / "Videos" / "VideoDock"))
+            self.store.preference("destination", str(Path.home() / "Videos" / "Zido"))
         )
         self.destination.setAccessibleName(tr("Batch destination folder"))
         destination.addWidget(self.destination, 1)
@@ -1424,7 +1424,7 @@ class MainWindow(QMainWindow):
         self.interface_language.currentIndexChanged.connect(self.change_language)
         form.addRow(tr("Interface language (restart required)"), self.interface_language)
         self.show_system_resources = QCheckBox(tr("Show whole-computer resource usage"))
-        self.show_application_resources = QCheckBox(tr("Show VideoDock resource usage (including model workers)"))
+        self.show_application_resources = QCheckBox(tr("Show Zido resource usage (including model workers)"))
         for control, key in ((self.show_system_resources, "show_system_resources"),
                              (self.show_application_resources, "show_application_resources")):
             control.setChecked(self.store.preference(key, True))
@@ -1474,7 +1474,7 @@ class MainWindow(QMainWindow):
         )
         tools.addWidget(self.update_info)
         layout.addStretch()
-        layout.addWidget(label(tr('VideoDock {0}', __version__), "muted"))
+        layout.addWidget(label(tr('Zido {0}', __version__), "muted"))
 
     concurrency = _PageControl(_preferences)
     interface_language = _PageControl(_preferences)
@@ -1492,7 +1492,7 @@ class MainWindow(QMainWindow):
 
     def change_language(self, *_):
         self.store.set_preference("interface_language", self.interface_language.currentData())
-        self.show_notice(tr("Interface language saved. Restart VideoDock to apply it."))
+        self.show_notice(tr("Interface language saved. Restart Zido to apply it."))
 
     def refresh_resource_visibility(self):
         self.resources.setVisible(self.store.preference("show_system_resources", True))
@@ -2032,7 +2032,7 @@ class MainWindow(QMainWindow):
         if self.desktop.available:
             self.hide()
         else:
-            self.show_notice(tr("A system tray is unavailable. Keep VideoDock open for background work."))
+            self.show_notice(tr("A system tray is unavailable. Keep Zido open for background work."))
 
     def show_timeline(self):
         identifiers = self.selected_job_ids()

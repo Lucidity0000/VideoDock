@@ -38,7 +38,7 @@ def inference_command(*, source=False, index_cuda=False):
         return [str(packaged)]
     if python.is_file() and not getattr(sys, "frozen", False):
         return [str(python), "-m", "videodock.inference_worker"]
-    raise ValueError("The additional model runtime is missing. Install the current VideoDock release.")
+    raise ValueError("The additional model runtime is missing. Install the current Zido release.")
 
 
 class InferenceClient:

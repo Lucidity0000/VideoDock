@@ -138,12 +138,12 @@ class ResourceMonitor(QLabel):
     sampled = Signal(dict)
 
     def __init__(self, parent=None, *, scope="system"):
-        name = tr("System") if scope == "system" else "VideoDock"
+        name = tr("System") if scope == "system" else "Zido"
         super().__init__(f"{name} · CPU — · RAM — · GPU — · VRAM —", parent)
         self.setObjectName("muted")
         self.scope = scope
         self.setAccessibleName(tr("Live system CPU RAM GPU and VRAM usage" if scope == "system"
-                                  else "Live VideoDock CPU RAM GPU and VRAM usage"))
+                                  else "Live Zido CPU RAM GPU and VRAM usage"))
         self.setWordWrap(True)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.previous = None
@@ -200,7 +200,7 @@ class ResourceMonitor(QLabel):
             ram = f"RAM {data['ram'] / 1024**3:.2f} GiB" if data.get("ram") is not None else tr("RAM unavailable")
             gpu = f"GPU {data['gpu']:.0f}%" if data.get("gpu") is not None else tr("GPU unavailable")
             vram = f"VRAM {data['vram'] / 1024**3:.2f} GiB" if data.get("vram") is not None else tr("VRAM unavailable")
-            self.setText("VideoDock · " + " · ".join((cpu, ram, gpu, vram)))
+            self.setText("Zido · " + " · ".join((cpu, ram, gpu, vram)))
             self.setToolTip(tr("Application usage includes the GUI and all descendant workers, including speech, translation and GPU helpers. CPU is a percentage of total computer capacity. RAM sums working sets (shared pages can be counted more than once). GPU shows the busiest owned engine; VRAM is driver-reported dedicated memory. Unavailable counters are shown explicitly.")
                             + "\n" + tr("Sampled processes: {0}", data.get("sampled_processes", 0))
                             + "\nPIDs: " + ", ".join(map(str, data.get("pids", []))))

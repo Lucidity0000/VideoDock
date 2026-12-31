@@ -1,12 +1,12 @@
 # Acknowledgments and citations
 
-VideoDock is an independent desktop application. Its original interface and queue orchestration build on substantial work by open-source developers, model researchers, translators and community maintainers. Thank you to the people who make these tools and models available.
+Zido is an independent desktop application. Its original interface and queue orchestration build on substantial work by open-source developers, model researchers, translators and community maintainers. Thank you to the people who make these tools and models available.
 
-These acknowledgments identify upstream work; they do not imply sponsorship or endorsement. The VideoDock project license applies to its original code only. Upstream software, model weights, documentation, datasets and trademarks retain their own terms. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for licensing details and [DISTRIBUTION.md](DISTRIBUTION.md) for binary-release requirements.
+These acknowledgments identify upstream work; they do not imply sponsorship or endorsement. The Zido project license applies to its original code only. Upstream software, model weights, documentation, datasets and trademarks retain their own terms. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for licensing details and [DISTRIBUTION.md](DISTRIBUTION.md) for binary-release requirements.
 
 ## Application and media tools
 
-| Project and community | Contribution to VideoDock | Primary source |
+| Project and community | Contribution to Zido | Primary source |
 |---|---|---|
 | Qt Project and Qt for Python team | Desktop widgets, windowing and Python bindings | [Qt for Python](https://doc.qt.io/qtforpython-6/) |
 | Python Software Foundation and Python contributors | Application language and standard library | [Python](https://www.python.org/), [license](https://docs.python.org/3/license.html) |
@@ -43,6 +43,6 @@ Thanks also to the maintainers of [OpenCC](https://github.com/BYVoid/OpenCC), it
 
 This is a human-readable acknowledgment of principal dependencies, not an exhaustive bill of materials for frozen executables. Before publishing binaries, collect transitive dependency notices and exact corresponding-source information as described in [DISTRIBUTION.md](DISTRIBUTION.md).
 
-Model weights and upstream ARK custom modules are not part of the VideoDock source repository or installer. The [pinned model catalog](videodock/model_catalog.json) records repositories, revisions, sizes, hashes and declared licenses. Installation retains the upstream model cards/licenses selected in that catalog.
+Model weights and upstream ARK custom modules are not part of the Zido source repository or installer. The [pinned model catalog](videodock/model_catalog.json) records repositories, revisions, sizes, hashes and declared licenses. Installation retains the upstream model cards/licenses selected in that catalog.
 
-VideoDock's four SVG UI assets are original project assets; they were not copied from a third-party icon pack. Research citations and attribution do not establish the accuracy of any model or grant rights to downloaded media. Use VideoDock with media you are authorized to obtain and process.
+Zido's four SVG UI assets are original project assets; they were not copied from a third-party icon pack. Research citations and attribution do not establish the accuracy of any model or grant rights to downloaded media. Use Zido with media you are authorized to obtain and process.
